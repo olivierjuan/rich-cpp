@@ -52,6 +52,8 @@ struct Box {
     std::string_view bottom;
     std::string_view bottom_divider;
     std::string_view bottom_right;
+
+    constexpr bool operator==(const Box&) const = default;
 };
 
 inline constexpr Box ASCII = {

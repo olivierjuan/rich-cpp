@@ -637,6 +637,9 @@ private:
 // Core types above are complete here. The wrapping engine (Text.h) needs
 // Segment/Style/Options/Console defined, and the render helpers below need
 // the engine — so Text.h is pulled in at global scope between the two.
+// parse_markup is forward-declared: text::Text::from_markup (in Text.h)
+// calls it before its definition below.
+RICH_EXPORT std::vector<Segment> parse_markup(std::string_view sv);
 } // namespace rich
 
 #include <Text.h>

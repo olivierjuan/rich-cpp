@@ -1244,6 +1244,284 @@ int main(int argc, char* argv[]) {
             std::cout << c.export_text();
         }
         return 0;
+    } else if (test_name == "table_advanced") {
+        // Table advanced parameters (rich 15.0.0): styles (forced-terminal
+        // SGR console), plain-headed boxes, show_edge/show_lines/leading,
+        // padding/pad_edge/collapse_padding, table width/min_width, column
+        // width/ratio/min_width/max_width, no_wrap (+crop/ellipsis),
+        // vertical alignment, Table::grid, end_section, long-cell wrap.
+        // Boxes pinned explicitly (C++ default stays box::ROUNDED).
+        using namespace rich::table;
+        std::string out;
+        // SGR style cases: a force_terminal truecolor console; the recorded
+        // segments are emitted per-segment with style_sgr (same verified
+        // pattern as text_advanced — Python's console emits the same bytes).
+        {
+            rich::ConsoleOptions o{.width = 60, .height = 25, .record = true,
+                                   .legacy_windows = false,
+                                   .force_terminal = true,
+                                   .color_system = rich::ColorSystem::Truecolor,
+                                   .no_color = false};
+            auto emit2 = [&](Table t) {
+                std::ostringstream dummy;
+                rich::Console c2(dummy, o);
+                c2.print(rich::AnyRenderable(std::move(t)));
+                for (const auto& s : c2.recorded_segments()) {
+                    std::string sg =
+                        rich::style_sgr(s.style, rich::ColorSystem::Truecolor, false);
+                    if (sg.empty())
+                        out += s.text;
+                    else
+                        out += sg + s.text + "\x1b[0m";
+                }
+            };
+            {
+                TableOptions topt;
+                topt.title = "T";
+                topt.style = "red";
+                topt.border_style = "blue";
+                topt.header_style = "green";
+                topt.footer_style = "cyan";
+                topt.show_footer = true;
+                Table t(topt);
+                ColumnOptions col;
+                col.header = "Name";
+                col.style = "magenta";
+                t.add_column(col);
+                t.add_column("Age", Justify::Right);
+                t.add_row({"Alice", "30"});
+                t.add_row({"Bob", "25"}, rich::parse_style_def("on grey23"));
+                emit2(std::move(t));
+            }
+            {
+                TableOptions topt;
+                topt.title = "TT";
+                topt.title_justify = Justify::Left;
+                topt.caption = "CC";
+                topt.caption_justify = Justify::Right;
+                topt.title_style = "bright_red";
+                topt.caption_style = "bright_green";
+                Table t(topt);
+                t.row_styles({rich::parse_style_def("dim"),
+                              rich::parse_style_def("bold")});
+                ColumnOptions col;
+                col.header = "A";
+                col.header_style = "yellow";
+                col.footer_style = "magenta";
+                t.add_column(col);
+                ColumnOptions colb;
+                colb.header = "B";
+                colb.style = "bright_cyan";
+                t.add_column(colb);
+                t.add_row({"1", "2"});
+                t.add_row({"3", "4"});
+                t.show_footer(true);
+                emit2(std::move(t));
+            }
+        }
+        auto show = [&](Table t) {
+            std::ostringstream oss;
+            rich::ConsoleOptions o{.width = 60, .record = true,
+                                   .legacy_windows = false};
+            rich::Console c(oss, o);
+            c.print(rich::AnyRenderable(std::move(t)));
+            out += c.export_text();
+        };
+        // -- plain-headed boxes
+        {
+            Table t(TableOptions{.show_header = false});
+            t.add_column("Name");
+            t.add_column("Age", Justify::Right);
+            t.add_row({"Alice", "30"});
+            t.add_row({"Bob", "25"});
+            show(std::move(t));
+        }
+        {
+            Table t(TableOptions{.box = rich::box::HEAVY_HEAD, .show_header = false});
+            t.add_column("Name");
+            t.add_column("Age", Justify::Right);
+            t.add_row({"Alice", "30"});
+            t.add_row({"Bob", "25"});
+            show(std::move(t));
+        }
+        {
+            Table t(TableOptions{.box = rich::box::HEAVY_HEAD});
+            t.add_column("Name");
+            t.add_column("Age", Justify::Right);
+            t.add_row({"Alice", "30"});
+            t.add_row({"Bob", "25"});
+            show(std::move(t));
+        }
+        // -- show_edge=False / show_lines / leading
+        {
+            Table t(TableOptions{.show_edge = false});
+            t.add_column("A");
+            t.add_column("B");
+            t.add_row({"1", "2"});
+            t.add_row({"3", "4"});
+            show(std::move(t));
+        }
+        {
+            Table t(TableOptions{.show_lines = true});
+            t.add_column("A");
+            t.add_column("B");
+            t.add_row({"1", "2"});
+            t.add_row({"3", "4"});
+            t.add_row({"5", "6"});
+            show(std::move(t));
+        }
+        {
+            Table t(TableOptions{.leading = 2});
+            t.add_column("A");
+            t.add_column("B");
+            t.add_row({"1", "2"});
+            t.add_row({"3", "4"});
+            show(std::move(t));
+        }
+        // -- padding variants
+        {
+            Table t(TableOptions{.padding_top = 1, .padding_right = 1,
+                                 .padding_bottom = 1, .padding_left = 1});
+            t.add_column("A");
+            t.add_column("B");
+            t.add_row({"1", "2"});
+            t.add_row({"3", "4"});
+            show(std::move(t));
+        }
+        {
+            Table t(TableOptions{.pad_edge = false, .collapse_padding = true,
+                                 .padding_top = 1, .padding_right = 1,
+                                 .padding_bottom = 1, .padding_left = 1});
+            t.add_column("A");
+            t.add_column("B");
+            t.add_row({"1", "2"});
+            t.add_row({"3", "4"});
+            show(std::move(t));
+        }
+        // -- table width / min_width (width implies expand)
+        {
+            Table t(TableOptions{.width = 30});
+            t.add_column("Name");
+            t.add_column("Age", Justify::Right);
+            t.add_row({"Alice", "30"});
+            t.add_row({"Bob", "25"});
+            show(std::move(t));
+        }
+        {
+            Table t(TableOptions{.min_width = 50});
+            t.add_column("A");
+            t.add_column("B");
+            t.add_row({"1", "2"});
+            show(std::move(t));
+        }
+        // -- column width / ratio / min_width / max_width
+        {
+            Table t;
+            ColumnOptions col;
+            col.header = "Name";
+            col.width = 6;
+            t.add_column(col);
+            t.add_column("Age", Justify::Right);
+            t.add_row({"Alice", "30"});
+            t.add_row({"Bob", "25"});
+            show(std::move(t));
+        }
+        {
+            Table t(TableOptions{.expand = true});
+            ColumnOptions col;
+            col.header = "A";
+            col.ratio = 1;
+            t.add_column(col);
+            ColumnOptions colb;
+            colb.header = "B";
+            colb.ratio = 2;
+            t.add_column(colb);
+            t.add_row({"1", "2"});
+            t.add_row({"33", "444"});
+            show(std::move(t));
+        }
+        {
+            Table t;
+            ColumnOptions col;
+            col.header = "A";
+            col.min_width = 4;
+            t.add_column(col);
+            ColumnOptions colb;
+            colb.header = "B";
+            colb.max_width = 5;
+            t.add_column(colb);
+            t.add_row({"1", "23456789"});
+            t.add_row({"3", "4"});
+            show(std::move(t));
+        }
+        // -- no_wrap columns (ellipsis and crop)
+        {
+            Table t;
+            ColumnOptions col;
+            col.header = "Long";
+            col.no_wrap = true;
+            t.add_column(col);
+            t.add_column("Other");
+            t.add_row({"This is a very long header", "x"});
+            t.add_row({"short", "y"});
+            show(std::move(t));
+        }
+        {
+            Table t;
+            ColumnOptions col;
+            col.header = "Long";
+            col.no_wrap = true;
+            col.overflow = "crop";
+            t.add_column(col);
+            t.add_column("Other");
+            t.add_row({"Another long header text here", "x"});
+            t.add_row({"short", "y"});
+            show(std::move(t));
+        }
+        // -- vertical alignment with multiline cells
+        {
+            Table t;
+            ColumnOptions col;
+            col.header = "A";
+            col.vertical = VerticalAlign::Middle;
+            t.add_column(col);
+            ColumnOptions colb;
+            colb.header = "B";
+            colb.vertical = VerticalAlign::Bottom;
+            t.add_column(colb);
+            t.add_row({"top\nsecond", "single"});
+            t.add_row({"a", "line1\nline2\nline3"});
+            show(std::move(t));
+        }
+        // -- Table::grid (box=None: no padding, no lines)
+        {
+            Table t = Table::grid({"Name", "Age"});
+            t.add_row({"Alice", "30"});
+            t.add_row({"Bob", "25"});
+            show(std::move(t));
+        }
+        // -- end_section (per-row and add_section)
+        {
+            Table t;
+            t.add_column("A");
+            t.add_column("B");
+            t.add_row({"1", "2"}, {}, true);
+            t.add_row({"3", "4"});
+            t.add_row({"5", "6"});
+            t.add_section();
+            t.add_row({"7", "8"});
+            show(std::move(t));
+        }
+        // -- long-cell wrap with default ellipsis
+        {
+            Table t(TableOptions{.width = 24});
+            t.add_column("A");
+            t.add_column("B");
+            t.add_row({"the quick brown fox jumps", "over the lazy dog here"});
+            show(std::move(t));
+        }
+        std::cout << out;
+        return 0;
     } else if (test_name == "panel_extras") {
         // subtitle / style / border_style / expand / fit / height — raw SGR
         // (styles are byte-visible; geometry covers expand/fit/height).

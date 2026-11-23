@@ -56,6 +56,7 @@ TEST_CASES = [
     "text_advanced",
     "table_extras",
     "box_variants",
+    "table_advanced",
     "panel_extras",
     "rule_extras",
     "tree_extras",

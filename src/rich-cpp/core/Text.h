@@ -392,6 +392,30 @@ public:
     Text& set_justify(Justify j) { justify_ = j; return *this; }
     Text& set_overflow(Overflow o) { overflow_ = o; return *this; }
 
+    // Python Text.from_markup: parse a markup string; one span per truthy-
+    // style segment (gap pieces carry a falsy style and produce no span).
+    static RICH_EXPORT Text from_markup(const std::string& markup) {
+        auto segs = rich::parse_markup(markup);
+        Text t;
+        std::string content;
+        size_t offset = 0;
+        for (const auto& s : segs) {
+            size_t start = offset;
+            content += s.text;
+            offset += static_cast<size_t>(cp_count_of(s.text));
+            if (s.style.truthy()) {
+                Span sp;
+                sp.start = start;
+                sp.end = offset;
+                sp.is_name = false;
+                sp.style = s.style;
+                t.spans_.push_back(std::move(sp));
+            }
+        }
+        t.content_ = std::move(content);
+        return t;
+    }
+
     const std::string& content() const { return content_; }
     const std::vector<Span>& spans() const { return spans_; }
     rich::Style base_style() const { return style_; }
@@ -1183,26 +1207,32 @@ public:
         }
 
         // 3+4. Divide each line into parts, rstrip_end (Python counts
-        //      characters beyond the width, not cells).
+        //      characters beyond the width, not cells). Python wrap()'s
+        //      no_wrap branch: new_lines = [line] — no divide, no rstrip_end;
+        //      justify + truncate below still apply.
         std::vector<std::vector<span_detail::Cell>> parts;
-        for (const auto& line : lines) {
-            auto breaks = span_detail::divide_cps(line, width, fold);
-            std::vector<size_t> bounds;
-            bounds.reserve(breaks.size() + 2);
-            bounds.push_back(0);
-            for (size_t b : breaks) bounds.push_back(b);
-            bounds.push_back(line.size());
-            for (size_t p = 0; p + 1 < bounds.size(); ++p) {
-                std::vector<span_detail::Cell> part(line.begin() + bounds[p],
-                                                    line.begin() + bounds[p + 1]);
-                if (part.size() > width) {
-                    size_t excess = part.size() - width;
-                    while (excess && !part.empty() && span_detail::is_ws_cp(part.back().cp)) {
-                        part.pop_back();
-                        --excess;
+        if (opt.no_wrap) {
+            for (const auto& line : lines) parts.push_back(line);
+        } else {
+            for (const auto& line : lines) {
+                auto breaks = span_detail::divide_cps(line, width, fold);
+                std::vector<size_t> bounds;
+                bounds.reserve(breaks.size() + 2);
+                bounds.push_back(0);
+                for (size_t b : breaks) bounds.push_back(b);
+                bounds.push_back(line.size());
+                for (size_t p = 0; p + 1 < bounds.size(); ++p) {
+                    std::vector<span_detail::Cell> part(line.begin() + bounds[p],
+                                                        line.begin() + bounds[p + 1]);
+                    if (part.size() > width) {
+                        size_t excess = part.size() - width;
+                        while (excess && !part.empty() && span_detail::is_ws_cp(part.back().cp)) {
+                            part.pop_back();
+                            --excess;
+                        }
                     }
+                    parts.push_back(std::move(part));
                 }
-                parts.push_back(std::move(part));
             }
         }
 
@@ -1333,13 +1363,13 @@ public:
                 word_cells = 0;
                 continue;
             }
+            const size_t w = span_detail::cp_width(cp);
+            line_cells += w;  // Python cell_len(line): spaces count toward line width
             if (span_detail::is_ws_cp(cp)) {
                 word_cells = 0;
-                continue;
+            } else {
+                word_cells += w;
             }
-            const size_t w = span_detail::cp_width(cp);
-            line_cells += w;
-            word_cells += w;
         }
         longest_line = std::max(longest_line, line_cells);
         longest_word = std::max(longest_word, word_cells);
