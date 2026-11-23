@@ -329,8 +329,11 @@ public:
     // Python Console.input: print the prompt (markup, no trailing newline —
     // recorded like any print), then read one line from stdin (echo disabled
     // while `password`). Returns the line without its trailing newline; an
-    // immediate EOF yields "" (Python raises EOFError).
-    std::string input(std::string_view prompt = "", bool markup = true, bool password = false);
+    // immediate EOF yields "" and sets *eof_out (Python raises EOFError).
+    // A partial line followed by EOF is still returned (eof_out stays false),
+    // matching Python.
+    std::string input(std::string_view prompt = "", bool markup = true,
+                      bool password = false, bool* eof_out = nullptr);
 
     // Python Console.capture: RAII scope diverting print/log output into an
     // in-memory buffer (not written to the stream, not recorded); get()
@@ -487,6 +490,51 @@ inline std::pair<size_t, size_t> measure_item(const Screen& screen, const Consol
     // and console-height tall.
     (void)screen;
     return {opt.width, (con.height() > 0) ? con.height() : 25};
+}
+
+// Python rich.console.Group: a composite renderable. Renders each child in
+// turn with the SAME options (yield from renderables — a plain vertical
+// stack, each child independently wrapped). Measures via
+// measure_renderables (Measurement.reduce_min: min of the minimums, min of
+// the maximums) when fit=True; fit=False measures the full available width.
+// Passes through Console.print unchanged (not Text/str, so no sep-join).
+struct RICH_EXPORT Group {
+    std::vector<AnyRenderable> renderables;
+    bool fit{true};
+
+    Group() = default;
+    explicit Group(std::vector<AnyRenderable> rs, bool fit = true)
+        : renderables(std::move(rs)), fit(fit) {}
+};
+inline std::vector<Segment> render_item(const Group& g, const Console& con, const Options& opt) {
+    std::vector<Segment> out;
+    for (const auto& child : g.renderables) {
+        auto segs = child.render(con, opt);
+        out.insert(out.end(), segs.begin(), segs.end());
+    }
+    return out;
+}
+inline std::pair<size_t, size_t> measure_item(const Group& g, const Console& con,
+                                              const Options& opt) {
+    // Python: fit -> measure_renderables, else Measurement(max_width, max_width)
+    if (!g.fit)
+        return {opt.width, opt.width};
+    size_t min_w = 0, max_w = 0;
+    bool first = true;
+    for (const auto& child : g.renderables) {
+        auto m = child.measure(con, opt);
+        if (first) {
+            min_w = m.first;
+            max_w = m.second;
+            first = false;
+        } else {
+            if (m.first < min_w) min_w = m.first;
+            if (m.second < max_w) max_w = m.second;
+        }
+    }
+    if (first)
+        return {1, 1};  // Python measure_renderables on an empty iterable
+    return {min_w, max_w};
 }
 
 // Python rich.segment.ControlType — the control codes rich renders.

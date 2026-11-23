@@ -1134,6 +1134,81 @@ def generate_python_oracle(test_name: str) -> str:
                    "[123]", "a*[b] c", "**[x]", "[/x] y[/z]", "\\[/]",
                    "\\\\[/]", "[a[b]", "[ab]cd]", "end\\"]
         return "".join(escape(s) + "\n" for s in samples)
+    elif test_name == "prompt_basic":
+        import builtins
+        from rich.prompt import Prompt, IntPrompt, FloatPrompt, Confirm
+        # Scripted responses for the builtins.input() calls (Console.input
+        # uses input() when stream=None). The C++ side receives the same
+        # lines via piped stdin (verify_oracle.py STDIN_SCRIPTS) plus the
+        # password line.
+        script = iter(["nope", "Orange", "pear", "", "a", "x", "42", "",
+                       "", "3.1415", "", "Y", "maybe", "n", "collie"])
+
+        def fake_input():
+            try:
+                return next(script)
+            except StopIteration:
+                raise EOFError
+
+        builtins.input = fake_input
+        fruit = Prompt.ask("Pick a fruit", console=c,
+                           choices=["apple", "orange", "pear"])
+        c.print("fruit=" + fruit)
+        user = Prompt.ask("User", console=c, default="anon")
+        c.print("user=" + user)
+        nick = Prompt.ask("Nick", console=c, choices=["a", "b"],
+                          show_choices=False)
+        c.print("nick=" + nick)
+        age = IntPrompt.ask("Age", console=c)
+        c.print("age=" + str(age))
+        count = IntPrompt.ask("Count", console=c, default=5)
+        c.print("count=" + str(count))
+        temp = FloatPrompt.ask("Temp", console=c, default=0.1)
+        c.print("temp=" + str(temp))
+        pi = FloatPrompt.ask("Pi", console=c)
+        c.print("pi=" + str(pi))
+        cont = Confirm.ask("Continue?", console=c, default=True)
+        c.print("cont=" + str(cont))
+        delete = Confirm.ask("Delete?", console=c)
+        c.print("del=" + str(delete))
+        again = Confirm.ask("Again?", console=c)
+        c.print("again=" + str(again))
+        dog = Prompt.ask("Dog", console=c,
+                         choices=["Border Terrier", "Collie"],
+                         case_sensitive=False)
+        c.print("dog=" + dog)
+        # Password: getpass bypasses builtins.input; with a replaced
+        # sys.stdin it falls back to sys.stdin.readline() (no echo).
+        sys.stdin = io.StringIO("hunter2\n")
+        secret = Prompt.ask("Secret", console=c, password=True)
+        c.print("secret=" + secret)
+        return c.export_text()
+    elif test_name == "group_basic":
+        # rich.console.Group — a composite renderable: renders each child
+        # with the console options (vertical stack); fit only changes the
+        # measurement (reduce_min of children vs full available width).
+        from rich.console import Group
+        tbl = Table("H1", "H2")
+        tbl.add_row("x", "y")
+        c.print(Group(
+            Text.from_markup("[red]alpha[/red] beta gamma"),
+            Panel(Text("boxed content"), title="Box", width=20),
+            tbl,
+        ))
+        # fit only affects measurement, not rendering.
+        c.print(Group(Text("short one"), Text("short two"), fit=False))
+        # The measurement difference is observable through Columns: the
+        # fit=False group measures the full available width, so it takes
+        # its own row.
+        c.print(Columns(
+            [
+                Group(Text("pack one"), Text("pack two")),
+                Group(Text("row two"), Text("row three")),
+                Group(Text("wide one"), Text("wide two"), fit=False),
+            ],
+            padding=(0, 2),
+        ))
+        return c.export_text()
     return c.export_text()
 
 def main():

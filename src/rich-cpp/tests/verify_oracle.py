@@ -66,7 +66,19 @@ TEST_CASES = [
     "syntax_extras",
     "number_extras",
     "markup_escape",
+    "prompt_basic",
+    "group_basic",
 ]
+
+# Per-test piped stdin for the C++ runner (the Python oracle scripts its
+# input in-process; see oracle_gen.py). prompt_basic: same order as the
+# Python script, plus the password line the getpass fallback reads.
+STDIN_SCRIPTS = {
+    "prompt_basic": (
+        "nope\nOrange\npear\n\na\nx\n42\n\n\n3.1415\n\nY\nmaybe\nn\ncollie\n"
+        "hunter2\n"
+    ),
+}
 
 import os
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -81,10 +93,13 @@ def run_python_oracle(test_name: str) -> bytes:
     return res.stdout
 
 def run_cpp_test(test_name: str) -> bytes:
+    # Binary-mode capture_output: stdin must be bytes (or omitted).
+    script = STDIN_SCRIPTS.get(test_name)
     res = subprocess.run(
         [os.path.normpath(os.path.join(ROOT, os.pardir, os.pardir, "build", "Release", "test_runner.exe")), test_name],
         capture_output=True,
-        check=True
+        check=True,
+        input=script.encode("utf-8") if script is not None else None,
     )
     return res.stdout
 

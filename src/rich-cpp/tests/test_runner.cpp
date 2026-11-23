@@ -15,6 +15,7 @@
 #include <Status.h>
 #include <Live.h>
 #include <ProgressTracker.h>
+#include <Prompt.h>
 #include <Track.h>
 #include <Pretty.h>
 #include <json/Json.h>
@@ -1644,6 +1645,107 @@ int main(int argc, char* argv[]) {
                                  "[ab]cd]", "end\\"};
         for (const char* s : samples) std::cout << rich::markup_escape(s) << "\n";
         return 0;
+    } else if (test_name == "prompt_basic") {
+        // rich.prompt family — the harness pipes scripted stdin lines
+        // (verify_oracle.py STDIN_SCRIPTS), same order as the Python oracle.
+        using namespace rich::prompt;
+        {
+            Options o;
+            o.choices = {"apple", "orange", "pear"};
+            const std::string fruit = Prompt::ask(console, "Pick a fruit", o);
+            console.print(std::string("fruit=") + fruit);
+        }
+        {
+            const std::string user =
+                Prompt::ask(console, "User", {}, std::string("anon"));
+            console.print(std::string("user=") + user);
+        }
+        {
+            Options o;
+            o.choices = {"a", "b"};
+            o.show_choices = false;
+            const std::string nick = Prompt::ask(console, "Nick", o);
+            console.print(std::string("nick=") + nick);
+        }
+        {
+            const long long age = IntPrompt::ask(console, "Age");
+            console.print(std::string("age=") + std::to_string(age));
+        }
+        {
+            const long long count = IntPrompt::ask(console, "Count", {}, 5LL);
+            console.print(std::string("count=") + std::to_string(count));
+        }
+        {
+            const double temp = FloatPrompt::ask(console, "Temp", {}, 0.1);
+            console.print(std::string("temp=") +
+                          rich::prompt::detail::float_repr(temp));
+        }
+        {
+            const double pi = FloatPrompt::ask(console, "Pi");
+            console.print(std::string("pi=") +
+                          rich::prompt::detail::float_repr(pi));
+        }
+        {
+            const bool cont = Confirm::ask(console, "Continue?", {}, true);
+            console.print(std::string("cont=") + (cont ? "True" : "False"));
+        }
+        {
+            const bool del = Confirm::ask(console, "Delete?");
+            console.print(std::string("del=") + (del ? "True" : "False"));
+        }
+        {
+            const bool again = Confirm::ask(console, "Again?");
+            console.print(std::string("again=") + (again ? "True" : "False"));
+        }
+        {
+            Options o;
+            o.choices = {"Border Terrier", "Collie"};
+            o.case_sensitive = false;
+            const std::string dog = Prompt::ask(console, "Dog", o);
+            console.print(std::string("dog=") + dog);
+        }
+        {
+            Options o;
+            o.password = true;
+            const std::string secret = Prompt::ask(console, "Secret", o);
+            console.print(std::string("secret=") + secret);
+        }
+    } else if (test_name == "group_basic") {
+        // rich.console.Group — a vertical stack of renderables, each
+        // rendered with the console options; fit only changes measurement.
+        // Python Table() defaults to box.HEAVY_HEAD; pin it explicitly
+        // (the C++ default stays ROUNDED by design, see table_extras).
+        rich::table::Table tbl(
+            rich::table::TableOptions{.box = rich::box::HEAVY_HEAD});
+        tbl.add_column("H1").add_column("H2").add_row({"x", "y"});
+        std::vector<rich::AnyRenderable> kids;
+        kids.push_back(rich::AnyRenderable(
+            rich::StyledText{"[red]alpha[/red] beta gamma"}));
+        kids.push_back(rich::AnyRenderable(
+            rich::panel::Panel(rich::AnyRenderable(rich::Text{"boxed content", {}}),
+                               {.title = "Box", .width = 20})));
+        kids.push_back(rich::AnyRenderable(tbl));
+        console.print(rich::AnyRenderable(rich::Group{std::move(kids)}));
+        // fit only affects measurement, not rendering.
+        std::vector<rich::AnyRenderable> short_kids;
+        short_kids.push_back(rich::AnyRenderable(rich::Text{"short one", {}}));
+        short_kids.push_back(rich::AnyRenderable(rich::Text{"short two", {}}));
+        console.print(rich::AnyRenderable(rich::Group{std::move(short_kids), false}));
+        // The measurement difference is observable through Columns: the
+        // fit=False group measures the full available width, so it takes
+        // its own row.
+        auto group_of = [](std::string a, std::string b, bool fit) {
+            std::vector<rich::AnyRenderable> g;
+            g.push_back(rich::AnyRenderable(rich::Text{std::move(a), {}}));
+            g.push_back(rich::AnyRenderable(rich::Text{std::move(b), {}}));
+            return rich::AnyRenderable(rich::Group{std::move(g), fit});
+        };
+        std::vector<rich::AnyRenderable> cols;
+        cols.push_back(group_of("pack one", "pack two", true));
+        cols.push_back(group_of("row two", "row three", true));
+        cols.push_back(group_of("wide one", "wide two", false));
+        console.print(
+            rich::decorator::columns(std::move(cols), /*spacing=*/2, /*max_columns=*/0));
     } else {
         std::cerr << "Unknown test: " << test_name << "\n";
         return 1;

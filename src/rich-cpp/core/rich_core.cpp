@@ -785,7 +785,8 @@ void Console::log(std::initializer_list<std::string_view> objects, LogOptions op
     emit_segments(flat);
 }
 
-std::string Console::input(std::string_view prompt, bool markup, bool password) {
+std::string Console::input(std::string_view prompt, bool markup, bool password,
+                           bool* eof_out) {
     init_terminal();
     if (!prompt.empty()) {
         // Python: self.print(prompt, markup=markup, emoji=emoji, end="") —
@@ -826,6 +827,10 @@ std::string Console::input(std::string_view prompt, bool markup, bool password) 
     } else {
         read_line();
     }
+    // EOF with no data: Python input() raises EOFError — report via out
+    // param. A partial line before EOF is still returned (Python does too).
+    if (eof_out != nullptr)
+        *eof_out = line.empty() && (std::cin.eof() || std::cin.fail());
     // A '\r' from CRLF piped input is not part of the line.
     if (!line.empty() && line.back() == '\r') line.pop_back();
     return line;
@@ -1876,8 +1881,12 @@ namespace {
 //     lazy content (no '['), ']'. A '[' that does not begin such a tag is a
 //     literal bracket; ']' outside a tag is literal. (So "[[x]" yields a
 //     literal first '[' plus tag "[x]" — there is no "[[" escape token.)
-//   - An odd number of backslashes before a tag escapes it (the whole match
-//     is literal); an even count yields k/2 literal backslashes, then the tag.
+//   - k backslashes before a tag: floor(k/2) are emitted literally; an odd
+//     k then escapes the tag — the bracket group is emitted as literal text
+//     and the odd backslash is CONSUMED (Python: divmod(len, 2)); an even k
+//     parses the tag normally. A backslash run before a bracket that does
+//     not begin a tag: k-1 backslashes stay literal and the final "\["
+//     collapses to a literal "[" (Python plain-text "\\[" replace).
 //   - Open tags: unknown names resolve to an EMPTY style — the delimiters are
 //     consumed either way (Python Style.normalize is forgiving).
 //   - Close '[/name]' pops the matching open tag (searched from the top,
@@ -2068,9 +2077,14 @@ std::vector<Segment> parse_markup(std::string_view sv) {
                 const size_t close = tag_bounds(b);
                 if (close != std::string_view::npos) {
                     if (k % 2 == 1) {
-                        // Escaped: the whole match (backslashes + tag) is literal.
+                        // Escaped: floor(k/2) literal backslashes, then the
+                        // bracket group as literal text; the odd backslash
+                        // is consumed (Python: escaped = full_text[len:]).
+                        if (k > 1)
+                            segments.push_back(
+                                {std::string(k / 2, '\\'), stack.back().style});
                         segments.push_back(
-                            {emoji_replace(sv.substr(i, close + 1 - i)), stack.back().style});
+                            {emoji_replace(sv.substr(b, close + 1 - b)), stack.back().style});
                         pos = close + 1;
                         continue;
                     }
@@ -2082,9 +2096,12 @@ std::vector<Segment> parse_markup(std::string_view sv) {
                     pos = close + 1;
                     continue;
                 }
-                // Not a tag: backslashes are literal, then handle '['.
-                segments.push_back({std::string(k, '\\'), stack.back().style});
-                pos = b;
+                // Not a tag: Python's plain-text replace("\[", "[") consumes
+                // the final backslash of the run; k-1 remain literal.
+                if (k > 1)
+                    segments.push_back({std::string(k - 1, '\\'), stack.back().style});
+                segments.push_back({"[", stack.back().style});
+                pos = b + 1;
                 continue;
             }
             // i at '[' (no preceding backslashes)
