@@ -664,6 +664,158 @@ def generate_python_oracle(test_name: str) -> str:
         show(t, 20)
         show(Text("the  quick fox", justify="full"), 20)
         return te_out
+    elif test_name == "text_advanced":
+        # Advanced Text public API (rich 15.0.0): mutate a Text, then render
+        # it through render_lines (full base-style/justify semantics, raw
+        # SGR) — console.print would flatten the base style.
+        def show(t, w):
+            nonlocal ta_out
+            c2 = Console(file=io.StringIO(), width=w, height=25,
+                         force_terminal=True, color_system="truecolor",
+                         no_color=False, legacy_windows=False)
+            lines = c2.render_lines(t, c2.options.update(width=w), pad=False)
+            ta_out += "".join(c2._render_buffer(line) + "\n" for line in lines)
+
+        ta_out = ""
+        # rstrip + set_length
+        t = Text("  hello   ")
+        t.rstrip()
+        show(t, 40)
+        t = Text("abcdef")
+        t.set_length(3)
+        show(t, 40)
+        t = Text("abcdef")
+        t.set_length(10)
+        show(t, 40)
+        # rstrip_end (public form of the wrap internal)
+        t = Text("abcde   ")
+        t.stylize("bold", 0, 5)
+        t.rstrip_end(6)
+        show(t, 40)
+        # right_crop / remove_suffix with a span crossing the cut
+        t = Text("abcdefghij")
+        t.stylize("red", 2, 8)
+        t.right_crop(4)
+        show(t, 40)
+        t = Text("foo-bar")
+        t.stylize("green", 0, 3)
+        t.remove_suffix("-bar")
+        show(t, 40)
+        # pad (span shift) + align
+        t = Text("hi")
+        t.stylize("bold", 0, 2)
+        t.pad(2, "*")
+        show(t, 40)
+        t = Text("abc")
+        t.align("left", 12, ".")
+        show(t, 40)
+        t = Text("abc")
+        t.align("center", 11, ".")
+        show(t, 40)
+        t = Text("abc")
+        t.align("right", 12, ".")
+        show(t, 40)
+        # truncate: fold (default), crop, ellipsis, pad, multibyte
+        t = Text("hello world this is long")
+        t.truncate(10)
+        show(t, 40)
+        t = Text("hello world this is long")
+        t.truncate(10, overflow="crop")
+        show(t, 40)
+        t = Text("hello world this is long")
+        t.truncate(10, overflow="ellipsis")
+        show(t, 40)
+        t = Text("abc")
+        t.truncate(8, pad=True)
+        show(t, 40)
+        t = Text("héllo wörld wide")
+        t.stylize("red", 0, 3)
+        t.truncate(8, overflow="ellipsis")
+        show(t, 40)
+        # split / divide (spans preserved across the cuts)
+        t = Text("a\nbb\nccc\ndddd")
+        t.stylize("bold", 1, 7)
+        for line in t.split():
+            show(line, 40)
+        t = Text("x=1\ny=2")
+        for line in t.split(include_separator=True):
+            show(line, 40)
+        t = Text("a\nb\n")
+        for line in t.split(allow_blank=True):
+            show(line, 40)
+        t = Text("abcdefghij")
+        t.stylize("italic", 3, 7)
+        for line in t.divide([4, 7]):
+            show(line, 40)
+        t = Text("你好world")
+        t.stylize("red", 0, 2)
+        for line in t.divide([2, 4]):
+            show(line, 40)
+        # join (separator base style + spans)
+        sep = Text(" | ", style="red")
+        show(sep.join([Text("a"), Text("bb"), Text("ccc")]), 40)
+        show(Text("").join([Text("x", style="blue"), Text("y")]), 40)
+        # expand_tabs (spans covering tabs extend over the spaces)
+        t = Text("a\tbb\tcc")
+        t.stylize("bold", 0, 6)
+        t.expand_tabs()
+        show(t, 40)
+        t = Text("l1\n\tl2\t\tend")
+        t.expand_tabs(4)
+        show(t, 40)
+        # highlight_words (ordered alternation, case-insensitive)
+        t = Text("the THE the fox the")
+        n = t.highlight_words(["the"], "red")
+        show(t, 40)
+        ta_out += f"count={n}\n"
+        t = Text("Foo bar FooBar foo")
+        n = t.highlight_words(["foo", "FooBar"], "green", case_sensitive=False)
+        show(t, 40)
+        ta_out += f"count={n}\n"
+        # get_style_at_offset (base + covering spans, half-open)
+        t = Text("abcdef")
+        t.stylize("red", 1, 3)
+        t.stylize("bold", 2, 5)
+        for off in (0, 1, 2, 3, 5, -1):
+            show(Text.styled("X", t.get_style_at_offset(c, off)), 40)
+        # extend_style (trailing spaces inherit the end-touching spans)
+        t = Text("abc", style="red")
+        t.extend_style(3)
+        show(t, 40)
+        # append_tokens / copy_styles
+        t = Text("pre ")
+        t.append_tokens([("mid", "bold"), ("plain", None)])
+        show(t, 40)
+        src = Text("abcdef")
+        src.stylize("magenta", 1, 4)
+        dst = Text("abcdef")
+        dst.copy_styles(src)
+        show(dst, 40)
+        # plain setter trims spans
+        t = Text("abcdefghijklmn")
+        t.stylize("yellow", 4, 12)
+        t.plain = "abcde"
+        show(t, 40)
+        # with_indent_guides (auto-detected + explicit size, blank lines)
+        t = Text("def f():\n    a = 1\n    if a:\n        b = 2\n\n    c = 3\n")
+        show(t.with_indent_guides(), 40)
+        t = Text("x = 1\n    y = 2\n")
+        show(t.with_indent_guides(indent_size=4), 40)
+        # fit
+        for line in Text("hello\nworld").fit(4):
+            show(line, 40)
+        # detect_indentation
+        ta_out += f"indent={Text('    a\n        b\n  c').detect_indentation()}\n"
+        ta_out += f"indent={Text('abc\n  def').detect_indentation()}\n"
+        # copy / blank_copy metadata
+        t = Text("xy", style="cyan", justify="center")
+        cp = t.copy()
+        cp.append("z")
+        show(cp, 20)
+        bc = t.blank_copy("qq")
+        bc.stylize("bold", 0, 2)
+        show(bc, 20)
+        return ta_out
     elif test_name == "table_extras":
         # show_footer / caption / row_styles (geometry) / expand /
         # add_section. Box pinned to box.ROUNDED on both sides (Python 15.0.0

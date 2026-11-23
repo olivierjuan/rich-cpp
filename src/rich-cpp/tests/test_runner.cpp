@@ -930,6 +930,225 @@ int main(int argc, char* argv[]) {
         }
         std::cout << te_out.str();
         return 0;
+    } else if (test_name == "text_advanced") {
+        // Advanced Text public API (rich 15.0.0): mutate a Text, then
+        // render through render_lines (full base-style/justify semantics,
+        // raw SGR) — console.print would flatten the base style.
+        std::ostringstream ta_out;
+        auto show = [&](const rich::text::Text& t, size_t w) {
+            rich::ConsoleOptions o{.width = w, .height = 25, .record = false,
+                                   .legacy_windows = false,
+                                   .force_terminal = true,
+                                   .color_system = rich::ColorSystem::Truecolor,
+                                   .no_color = false};
+            std::ostringstream dummy;
+            rich::Console c2(dummy, o);
+            auto lines = c2.render_lines({rich::AnyRenderable(t)},
+                                         rich::Options{.width = w}, nullptr, false);
+            for (auto& line : lines) {
+                for (auto& s : line) {
+                    std::string sg =
+                        rich::style_sgr(s.style, rich::ColorSystem::Truecolor, false);
+                    if (sg.empty()) ta_out << s.text;
+                    else ta_out << sg << s.text << "\x1b[0m";
+                }
+                ta_out << "\n";
+            }
+        };
+        {
+            auto t = rich::text::Text("  hello   ");
+            t.rstrip();
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text("abcdef");
+            t.set_length(3);
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text("abcdef");
+            t.set_length(10);
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text("abcde   ");
+            t.stylize(std::string("bold"), 0, 5);
+            t.rstrip_end(6);
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text("abcdefghij");
+            t.stylize(std::string("red"), 2, 8);
+            t.right_crop(4);
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text("foo-bar");
+            t.stylize(std::string("green"), 0, 3);
+            t.remove_suffix("-bar");
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text("hi");
+            t.stylize(std::string("bold"), 0, 2);
+            t.pad(2, "*");
+            show(t, 40);
+        }
+        show(rich::text::Text("abc").align(rich::text::Justify::Left, 12, "."), 40);
+        show(rich::text::Text("abc").align(rich::text::Justify::Center, 11, "."), 40);
+        show(rich::text::Text("abc").align(rich::text::Justify::Right, 12, "."), 40);
+        {
+            auto t = rich::text::Text("hello world this is long");
+            t.truncate(10);
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text("hello world this is long");
+            t.truncate(10, rich::text::Overflow::Crop);
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text("hello world this is long");
+            t.truncate(10, rich::text::Overflow::Ellipsis);
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text("abc");
+            t.truncate(8, std::nullopt, true);
+            show(t, 40);
+        }
+        {
+            // héllo wörld wide
+            auto t = rich::text::Text(
+                std::string("h\xC3\xA9llo w\xC3\xb6rld wide"));
+            t.stylize(std::string("red"), 0, 3);
+            t.truncate(8, rich::text::Overflow::Ellipsis);
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text(std::string("a\nbb\nccc\ndddd"));
+            t.stylize(std::string("bold"), 1, 7);
+            for (const auto& line : t.split()) show(line, 40);
+        }
+        {
+            auto t = rich::text::Text(std::string("x=1\ny=2"));
+            for (const auto& line : t.split("\n", true, false)) show(line, 40);
+        }
+        {
+            auto t = rich::text::Text(std::string("a\nb\n"));
+            for (const auto& line : t.split("\n", false, true)) show(line, 40);
+        }
+        {
+            auto t = rich::text::Text("abcdefghij");
+            t.stylize(std::string("italic"), 3, 7);
+            for (const auto& line : t.divide({4, 7})) show(line, 40);
+        }
+        {
+            // 你好world
+            auto t = rich::text::Text(
+                std::string("\xE4\xBD\xA0\xE5\xA5\xBDworld"));
+            t.stylize(std::string("red"), 0, 2);
+            for (const auto& line : t.divide({2, 4})) show(line, 40);
+        }
+        {
+            auto sep = rich::text::Text(" | ", rich::parse_style_def("red"));
+            show(sep.join({rich::text::Text("a"), rich::text::Text("bb"),
+                           rich::text::Text("ccc")}),
+                 40);
+        }
+        {
+            auto empty = rich::text::Text();
+            auto bx = rich::text::Text("x", rich::parse_style_def("blue"));
+            show(empty.join({bx, rich::text::Text("y")}), 40);
+        }
+        {
+            auto t = rich::text::Text(std::string("a\tbb\tcc"));
+            t.stylize(std::string("bold"), 0, 6);
+            t.expand_tabs();
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text(std::string("l1\n\tl2\t\tend"));
+            t.expand_tabs(4);
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text("the THE the fox the");
+            const size_t n = t.highlight_words({"the"}, std::string("red"));
+            show(t, 40);
+            ta_out << "count=" << n << "\n";
+        }
+        {
+            auto t = rich::text::Text("Foo bar FooBar foo");
+            const size_t n =
+                t.highlight_words({"foo", "FooBar"}, std::string("green"), false);
+            show(t, 40);
+            ta_out << "count=" << n << "\n";
+        }
+        {
+            auto t = rich::text::Text("abcdef");
+            t.stylize(std::string("red"), 1, 3);
+            t.stylize(std::string("bold"), 2, 5);
+            for (long long off : {0, 1, 2, 3, 5, -1})
+                show(rich::text::Text::styled(
+                         "X", t.get_style_at_offset(console, off)),
+                     40);
+        }
+        {
+            auto t = rich::text::Text("abc", rich::parse_style_def("red"));
+            t.extend_style(3);
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text("pre ");
+            t.append_tokens(
+                {rich::text::Text::Part("mid", rich::parse_style_def("bold")),
+                 rich::text::Text::Part("plain")});
+            show(t, 40);
+        }
+        {
+            auto src = rich::text::Text("abcdef");
+            src.stylize(std::string("magenta"), 1, 4);
+            auto dst = rich::text::Text("abcdef");
+            dst.copy_styles(src);
+            show(dst, 40);
+        }
+        {
+            auto t = rich::text::Text("abcdefghijklmn");
+            t.stylize(std::string("yellow"), 4, 12);
+            t.set_plain("abcde");
+            show(t, 40);
+        }
+        {
+            auto t = rich::text::Text(
+                std::string("def f():\n    a = 1\n    if a:\n        b = 2\n\n    c = 3\n"));
+            show(t.with_indent_guides(), 40);
+        }
+        {
+            auto t = rich::text::Text(std::string("x = 1\n    y = 2\n"));
+            show(t.with_indent_guides(4), 40);
+        }
+        for (const auto& line : rich::text::Text(std::string("hello\nworld")).fit(4))
+            show(line, 40);
+        ta_out << "indent="
+               << rich::text::Text(std::string("    a\n        b\n  c"))
+                      .detect_indentation()
+               << "\n";
+        ta_out << "indent="
+               << rich::text::Text(std::string("abc\n  def")).detect_indentation()
+               << "\n";
+        {
+            auto t = rich::text::Text("xy", rich::parse_style_def("cyan"));
+            t.set_justify(rich::text::Justify::Center);
+            auto cp = t.copy();
+            cp.append(std::string_view("z"));
+            show(cp, 20);
+            auto bc = t.blank_copy("qq");
+            bc.stylize(std::string("bold"), 0, 2);
+            show(bc, 20);
+        }
+        std::cout << ta_out.str();
+        return 0;
     } else if (test_name == "table_extras") {
         // show_footer / caption / row_styles (geometry) / expand /
         // add_section. Box pinned to ROUNDED on both sides (Python 15.0.0

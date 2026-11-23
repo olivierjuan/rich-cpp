@@ -31,6 +31,7 @@
 #include <initializer_list>
 #include <cstddef>
 #include <optional>
+#include <numeric>
 
 namespace rich::text {
 
@@ -538,6 +539,579 @@ public:
         return out;
     }
 
+    // Cell width of the content (Python cell_len(plain)).
+    size_t cell_len() const {
+        size_t n = 0;
+        size_t i = 0;
+        while (i < content_.size()) {
+            size_t j = i;
+            char32_t cp = unicode::decode_utf8(content_, j);
+            n += span_detail::cp_width(cp);
+            i = j;
+        }
+        return n;
+    }
+
+    // ── Advanced public methods (rich 15.0.0 Text API) ─────────────────
+    // Offsets are codepoint counts (Python: str character indices).
+    // Python's no_wrap / end / tab_size Text fields are not ported
+    // (copy/blank_copy omit them); Text "ignore" overflow does not exist
+    // in the C++ Overflow enum.
+
+    // Python Text.copy — deep copy of content, base style, justify,
+    // overflow, spans.
+    Text copy() const {
+        Text t(content_, style_);
+        t.justify_ = justify_;
+        t.overflow_ = overflow_;
+        t.spans_ = spans_;
+        return t;
+    }
+
+    // Python Text.blank_copy(plain="") — metadata only, no spans.
+    Text blank_copy(std::string plain = "") const {
+        Text t(std::move(plain), style_);
+        t.justify_ = justify_;
+        t.overflow_ = overflow_;
+        return t;
+    }
+
+    // Python plain setter — sanitize; spans are trimmed when the text
+    // gets shorter.
+    void set_plain(std::string new_text) {
+        const std::string clean = span_detail::strip_control_codes(new_text);
+        if (clean == content_) return;
+        const long long old_len = cp_count();
+        content_ = std::move(clean);
+        if (cp_count() < old_len) trim_spans();
+    }
+
+    // Python Text.rstrip — drop trailing whitespace (ASCII class here, as
+    // in the ported wrap engine).
+    Text& rstrip() {
+        const long long old_len = cp_count();
+        long long last = -1;
+        {
+            size_t i = 0;
+            long long k = 0;
+            while (i < content_.size()) {
+                size_t j = i;
+                char32_t cp = unicode::decode_utf8(content_, j);
+                if (!span_detail::is_ws_cp(cp)) last = k;
+                ++k;
+                i = j;
+            }
+        }
+        if (last < 0) {
+            content_.clear();
+        } else {
+            content_.resize(cp_to_byte(static_cast<size_t>(last) + 1));
+        }
+        if (cp_count() < old_len) trim_spans();
+        return *this;
+    }
+
+    // Python Text.rstrip_end(size) — when longer than `size` cells, drop
+    // up to the excess trailing whitespace characters.
+    Text& rstrip_end(size_t size) {
+        const size_t text_length = cp_count();
+        if (text_length > size) {
+            const size_t excess = text_length - size;
+            const std::vector<char32_t> cps = cp_list();
+            size_t ws = 0;
+            for (long long k = static_cast<long long>(cps.size()) - 1;
+                 k >= 0 && ws < excess; --k) {
+                if (span_detail::is_ws_cp(cps[static_cast<size_t>(k)])) ++ws;
+                else break;
+            }
+            right_crop(std::min(ws, excess));
+        }
+        return *this;
+    }
+
+    // Python Text.right_crop(amount=1) — remove `amount` characters from
+    // the end; spans reaching the crop are clamped, spans past it dropped.
+    Text& right_crop(size_t amount = 1) {
+        const long long max_offset =
+            cp_count() - static_cast<long long>(amount);
+        std::vector<Span> kept;
+        for (auto& sp : spans_) {
+            if (static_cast<long long>(sp.start) >= max_offset) continue;
+            if (static_cast<long long>(sp.end) > max_offset)
+                sp.end = static_cast<size_t>(max_offset);
+            kept.push_back(std::move(sp));
+        }
+        spans_ = std::move(kept);
+        content_.resize(max_offset > 0 ? cp_to_byte(static_cast<size_t>(max_offset)) : 0);
+        return *this;
+    }
+
+    // Python Text.set_length — pad right or right_crop to exactly
+    // `new_length` characters.
+    Text& set_length(size_t new_length) {
+        const size_t length = cp_count();
+        if (length != new_length) {
+            if (length < new_length) pad_right(new_length - length);
+            else right_crop(length - new_length);
+        }
+        return *this;
+    }
+
+    // Python Text.pad_left / pad_right / pad. character must be a single
+    // character; pad_right does NOT touch spans (Python).
+    Text& pad_left(size_t count, std::string character = " ") {
+        if (count == 0) return *this;
+        std::string pre;
+        pre.reserve(character.size() * count);
+        for (size_t k = 0; k < count; ++k) pre += character;
+        content_ = pre + content_;
+        for (auto& sp : spans_) {
+            sp.start += count;
+            sp.end += count;
+        }
+        return *this;
+    }
+    Text& pad_right(size_t count, std::string character = " ") {
+        if (count == 0) return *this;
+        std::string suf;
+        suf.reserve(character.size() * count);
+        for (size_t k = 0; k < count; ++k) suf += character;
+        content_.append(suf);
+        return *this;
+    }
+    Text& pad(size_t count, std::string character = " ") {
+        pad_left(count, character);
+        pad_right(count, character);
+        return *this;
+    }
+
+    // Python Text.extend_style(spaces) — append spaces; spans touching the
+    // end grow over them.
+    Text& extend_style(size_t spaces) {
+        if (spaces == 0) return *this;
+        if (!spans_.empty()) {
+            const size_t end_offset = cp_count();
+            for (auto& sp : spans_)
+                if (sp.end >= end_offset) sp.end += spaces;
+        }
+        content_.append(spaces, ' ');
+        return *this;
+    }
+
+    // Python Text.truncate(max_width, overflow=None, pad=False) — crop by
+    // cells (never splitting a codepoint); ellipsis reserves one cell for
+    // '…'. pad appends trailing spaces (spans untouched, as in Python).
+    Text& truncate(size_t max_width, std::optional<Overflow> overflow = std::nullopt,
+                   bool pad = false) {
+        const Overflow ov = overflow.value_or(overflow_);
+        const size_t length = cell_len();
+        if (length > max_width) {
+            if (ov == Overflow::Ellipsis) {
+                std::string cropped =
+                    crop_cells_str(max_width > 0 ? max_width - 1 : 0);
+                unicode::encode_utf8(U'\u2026', cropped);
+                set_plain(std::move(cropped));
+            } else {
+                set_plain(crop_cells_str(max_width));
+            }
+        }
+        if (pad && length < max_width)
+            content_.append(max_width - length, ' ');
+        return *this;
+    }
+
+    // Python Text.align(align, width, character=" ") — truncate, then pad
+    // (center splits the excess left-biased; anything but left/center
+    // falls through to the right branch, as in Python's else clause).
+    Text& align(Justify align, size_t width, std::string character = " ") {
+        truncate(width);
+        const size_t l = cell_len();
+        const size_t excess = (l < width) ? width - l : 0;
+        if (excess == 0) return *this;
+        if (align == Justify::Left) {
+            pad_right(excess, character);
+        } else if (align == Justify::Center) {
+            const size_t left = excess / 2;
+            pad_left(left, character);
+            pad_right(excess - left, character);
+        } else {
+            pad_left(excess, character);
+        }
+        return *this;
+    }
+
+    // Python Text.divide(offsets) — split into lines at character
+    // offsets; each line inherits base style/justify/overflow, spans are
+    // re-mapped onto the lines they cover (verbatim binary-search port).
+    std::vector<Text> divide(const std::vector<size_t>& offsets) const {
+        std::vector<size_t> bounds;
+        bounds.reserve(offsets.size() + 2);
+        bounds.push_back(0);
+        for (size_t o : offsets) bounds.push_back(o);
+        bounds.push_back(static_cast<size_t>(cp_count()));
+        std::vector<Text> lines;
+        lines.reserve(bounds.size() - 1);
+        for (size_t i = 0; i + 1 < bounds.size(); ++i) {
+            Text t(slice_cps(bounds[i], bounds[i + 1]), style_);
+            t.justify_ = justify_;
+            t.overflow_ = overflow_;
+            lines.push_back(std::move(t));
+        }
+        if (spans_.empty()) return lines;
+        for (const auto& sp : spans_) {
+            const long long ss = sp.start, se = sp.end;
+            long long lo = 0, hi = static_cast<long long>(lines.size());
+            long long start_line = 0;
+            for (;;) {
+                const long long mid = (lo + hi) / 2;
+                const long long ls = bounds[static_cast<size_t>(mid)],
+                              le = bounds[static_cast<size_t>(mid) + 1];
+                if (ss < ls) hi = mid;
+                else if (ss > le) lo = mid + 1;
+                else {
+                    start_line = mid;
+                    break;
+                }
+            }
+            long long end_line = start_line;
+            if (se > bounds[static_cast<size_t>(start_line) + 1]) {
+                lo = start_line;
+                hi = static_cast<long long>(lines.size());
+                for (;;) {
+                    const long long mid = (lo + hi) / 2;
+                    const long long ls = bounds[static_cast<size_t>(mid)],
+                                  le = bounds[static_cast<size_t>(mid) + 1];
+                    if (se < ls) hi = mid;
+                    else if (se > le) lo = mid + 1;
+                    else {
+                        end_line = mid;
+                        break;
+                    }
+                }
+            }
+            for (long long li = start_line; li <= end_line; ++li) {
+                const long long ls = bounds[static_cast<size_t>(li)],
+                              le = bounds[static_cast<size_t>(li) + 1];
+                const long long ns = (ss > ls) ? ss - ls : 0;
+                const long long ne = std::min(se - ls, le - ls);
+                if (ne > ns) {
+                    Span s = sp;
+                    s.start = static_cast<size_t>(ns);
+                    s.end = static_cast<size_t>(ne);
+                    lines[static_cast<size_t>(li)].spans_.push_back(std::move(s));
+                }
+            }
+        }
+        return lines;
+    }
+
+    // Python Text.split(separator="\n", include_separator=False,
+    // allow_blank=False) — split at literal occurrences of separator,
+    // preserving spans; the line that is exactly the separator is dropped
+    // in the default mode; a trailing separator drops the empty last line
+    // unless allow_blank.
+    std::vector<Text> split(std::string separator = "\n",
+                           bool include_separator = false,
+                           bool allow_blank = false) const {
+        if (separator.empty())
+            throw std::invalid_argument("separator must not be empty");
+        if (content_.find(separator) == std::string::npos)
+            return {copy()};
+        std::vector<size_t> offsets;
+        {
+            size_t pos = 0;
+            while ((pos = content_.find(separator, pos)) != std::string::npos) {
+                offsets.push_back(byte_to_cp(pos));
+                offsets.push_back(byte_to_cp(pos + separator.size()));
+                pos += separator.size();
+            }
+        }
+        std::vector<Text> lines;
+        if (include_separator) {
+            std::vector<size_t> ends;
+            ends.reserve(offsets.size() / 2);
+            for (size_t k = 1; k < offsets.size(); k += 2) ends.push_back(offsets[k]);
+            lines = divide(ends);
+        } else {
+            const auto div = divide(offsets);
+            for (auto& l : div)
+                if (l.content() != separator) lines.push_back(std::move(l));
+        }
+        if (!allow_blank && content_.size() >= separator.size() &&
+            content_.compare(content_.size() - separator.size(),
+                             separator.size(), separator) == 0)
+            lines.pop_back();
+        return lines;
+    }
+
+    // Python Text.join(lines) — self is the separator; each part's base
+    // style becomes a full-range span and its spans are offset-adjusted.
+    // An empty separator concatenates without separator spans.
+    Text join(const std::vector<Text>& lines) const {
+        Text out = blank_copy();
+        auto feed = [&](const Text& t, size_t& offset) {
+            const long long n = t.cp_count();
+            if (t.style_.truthy()) {
+                Span s;
+                s.start = offset;
+                s.end = offset + static_cast<size_t>(n);
+                s.is_name = false;
+                s.style = t.style_;
+                out.spans_.push_back(std::move(s));
+            }
+            for (const auto& sp : t.spans_) {
+                Span s = sp;
+                s.start += offset;
+                s.end += offset;
+                out.spans_.push_back(std::move(s));
+            }
+            out.content_.append(t.content_);
+            offset += static_cast<size_t>(n);
+        };
+        size_t offset = 0;
+        if (content_.empty()) {
+            for (const auto& l : lines) feed(l, offset);
+        } else {
+            for (size_t i = 0; i < lines.size(); ++i) {
+                feed(lines[i], offset);
+                if (i + 1 < lines.size()) feed(*this, offset);
+            }
+        }
+        return out;
+    }
+
+    // Python Text.fit(width) — split into lines and set each to exactly
+    // `width` characters.
+    std::vector<Text> fit(size_t width) const {
+        std::vector<Text> out;
+        for (auto line : split()) {
+            line.set_length(width);
+            out.push_back(std::move(line));
+        }
+        return out;
+    }
+
+    // Python Text.get_style_at_offset(console, offset) — base style plus
+    // every span covering the offset (half-open start <= o < end;
+    // negative counts from the end).
+    rich::Style get_style_at_offset(const rich::Console& con, long long offset) const {
+        long long o = offset;
+        if (o < 0) o += cp_count();
+        rich::Style s = style_;
+        for (const auto& sp : spans_)
+            if (static_cast<long long>(sp.start) <= o && o < static_cast<long long>(sp.end))
+                s = s + resolve_span(sp, con);
+        return s;
+    }
+
+    // Python Text.highlight_words(words, style, case_sensitive=True) —
+    // literal union of the words (re.escape + "|"), left-to-right
+    // non-overlapping matches; the first word matching at a position wins
+    // (ordered alternation). Returns the match count; empty words match
+    // empty and advance by one character, as in Python. Case-insensitive
+    // matching is ASCII (Python: Unicode re.IGNORECASE).
+    size_t highlight_words(std::initializer_list<std::string> words,
+                           std::string_view style, bool case_sensitive = true) {
+        std::vector<std::vector<char32_t>> wlist;
+        for (const auto& w : words) {
+            std::vector<char32_t> cps;
+            size_t i = 0;
+            while (i < w.size()) {
+                size_t j = i;
+                char32_t cp = unicode::decode_utf8(w, j);
+                if (!case_sensitive) cp = ascii_lower(cp);
+                cps.push_back(cp);
+                i = j;
+            }
+            wlist.push_back(std::move(cps));
+        }
+        const std::vector<char32_t> cps = cp_list();
+        const size_t n = cps.size();
+        // Case-insensitive matching lowercases the content too (Python
+        // re.IGNORECASE); ASCII class here.
+        const std::vector<char32_t> match_cps = case_sensitive
+            ? cps
+            : [&] {
+                  std::vector<char32_t> lo;
+                  lo.reserve(n);
+                  for (char32_t c : cps) lo.push_back(ascii_lower(c));
+                  return lo;
+              }();
+        size_t count = 0;
+        size_t pos = 0;
+        while (pos <= n) {
+            size_t hit = SIZE_MAX;
+            for (size_t w = 0; w < wlist.size(); ++w) {
+                if (pos + wlist[w].size() <= n &&
+                    std::equal(wlist[w].begin(), wlist[w].end(),
+                               match_cps.begin() + static_cast<long long>(pos))) {
+                    hit = w;
+                    break;
+                }
+            }
+            if (hit == SIZE_MAX) {
+                ++pos;
+                continue;
+            }
+            const size_t len = wlist[hit].size();
+            Span s;
+            s.start = pos;
+            s.end = pos + len;
+            s.is_name = true;
+            s.name = std::string(style);
+            spans_.push_back(std::move(s));
+            ++count;
+            pos += (len == 0) ? 1 : len;
+        }
+        return count;
+    }
+
+    // Python Text.append_tokens(tokens) — append (str, style?) pairs;
+    // truthy styles add a span; each token is sanitized.
+    Text& append_tokens(std::initializer_list<Part> tokens) {
+        for (const auto& p : tokens) {
+            const std::string clean = span_detail::strip_control_codes(p.text);
+            if (clean.empty()) continue;
+            const long long offset = cp_count();
+            const long long n = cp_count_of(clean);
+            content_.append(clean);
+            if (p.has_style && p.style.truthy()) {
+                Span s;
+                s.start = static_cast<size_t>(offset);
+                s.end = static_cast<size_t>(offset + n);
+                s.is_name = false;
+                s.style = p.style;
+                spans_.push_back(std::move(s));
+            }
+        }
+        return *this;
+    }
+
+    // Python Text.copy_styles(text) — extend spans (same-length
+    // assumption).
+    void copy_styles(const Text& t) {
+        spans_.insert(spans_.end(), t.spans_.begin(), t.spans_.end());
+    }
+
+    // Python Text.remove_suffix(suffix) — right_crop when the content
+    // ends with the suffix.
+    void remove_suffix(std::string_view suffix) {
+        if (content_.size() >= suffix.size() &&
+            content_.compare(content_.size() - suffix.size(), suffix.size(),
+                             suffix) == 0)
+            right_crop(static_cast<size_t>(cp_count_of(suffix)));
+    }
+
+    // Python Text.expand_tabs(tab_size) — replace each tab with the spaces
+    // up to the next tab stop (column in cells, reset per line); the tab
+    // (replaced by one space) plus the added spaces inherit the spans that
+    // covered the tab. C++ has no per-Text/per-Console tab_size, so the
+    // default is the literal 8; non-positive values are treated as 8
+    // (Python would raise ZeroDivisionError on 0).
+    Text& expand_tabs(int tab_size = 8) {
+        if (tab_size <= 0) tab_size = 8;
+        if (content_.find('\t') == std::string::npos) return *this;
+        std::vector<Text> parts;
+        for (auto line : split("\n", true, false)) {
+            if (line.content().find('\t') == std::string::npos) {
+                parts.push_back(std::move(line));
+                continue;
+            }
+            size_t cell_position = 0;
+            for (auto part : line.split("\t", true, false)) {
+                if (!part.content_.empty() && part.content_.back() == '\t') {
+                    part.content_.pop_back();
+                    part.content_.push_back(' ');
+                    cell_position += part.cell_len();
+                    const size_t rem =
+                        cell_position % static_cast<size_t>(tab_size);
+                    if (rem) {
+                        const size_t spaces =
+                            static_cast<size_t>(tab_size) - rem;
+                        part.extend_style(spaces);
+                        cell_position += spaces;
+                    }
+                } else {
+                    cell_position += part.cell_len();
+                }
+                parts.push_back(std::move(part));
+            }
+        }
+        const Text result = Text("").join(parts);
+        content_ = std::move(result.content_);
+        spans_ = std::move(result.spans_);
+        return *this;
+    }
+
+    // Python Text.detect_indentation — gcd of the even leading-space
+    // counts over all lines (0 counts as a member); no even indent, or
+    // only zero indents, gives 1.
+    int detect_indentation() const {
+        const std::vector<char32_t> cps = cp_list();
+        const size_t n = cps.size();
+        long long g = 0;
+        size_t pos = 0;
+        for (;;) {
+            long long indent = 0;
+            while (pos < n && cps[pos] == ' ') {
+                ++indent;
+                ++pos;
+            }
+            if (indent % 2 == 0) g = std::gcd(g, indent);
+            while (pos < n && cps[pos] != '\n') ++pos;
+            if (pos >= n) break;
+            ++pos;
+        }
+        return g != 0 ? static_cast<int>(g) : 1;
+    }
+
+    // Python Text.with_indent_guides(indent_size=None, character="│",
+    // style="dim green") — replace leading whitespace runs with
+    // character+spaces guides; blank lines between indented lines inherit
+    // the guide of the following line; trailing blanks get the style
+    // only. The result is joined from the copy's blank_copy("\n").
+    Text with_indent_guides(std::optional<int> indent_size = std::nullopt,
+                           std::string character = "│",
+                           std::string style = "dim green") const {
+        const int ind = indent_size.value_or(detect_indentation());
+        const std::string indent_line =
+            character + std::string(ind > 1 ? ind - 1 : 0, ' ');
+        Text text = copy();
+        text.expand_tabs();
+        std::vector<Text> new_lines;
+        int blank_lines = 0;
+        for (auto line : text.split("\n", false, true)) {
+            const std::string content = line.content();
+            // match ^( *)(.*)$ — leading spaces and the rest
+            size_t sp = 0;
+            while (sp < content.size() && content[sp] == ' ') ++sp;
+            if (sp >= content.size()) {  // group(2) empty: blank/spaces-only
+                ++blank_lines;
+                continue;
+            }
+            const long long full = static_cast<long long>(sp) / ind;
+            const long long rem = static_cast<long long>(sp) % ind;
+            std::string new_indent;
+            for (long long k = 0; k < full; ++k) new_indent += indent_line;
+            new_indent.append(static_cast<size_t>(rem), ' ');
+            std::string new_content = new_indent;
+            new_content.append(content, sp, content.size() - sp);
+            line.set_plain(std::move(new_content));
+            line.stylize(std::string(style), 0,
+                         static_cast<long long>(cp_count_of(new_indent)));
+            if (blank_lines > 0) {
+                for (int k = 0; k < blank_lines; ++k)
+                    new_lines.push_back(
+                        Text(new_indent, rich::parse_style_def(style)));
+                blank_lines = 0;
+            }
+            new_lines.push_back(std::move(line));
+        }
+        for (int k = 0; k < blank_lines; ++k)
+            new_lines.push_back(Text("", rich::parse_style_def(style)));
+        return text.blank_copy("\n").join(new_lines);
+    }
+
     std::vector<rich::Segment> render(const rich::Console& con, const rich::Options& opt) const {
         const size_t width = (opt.width > 0) ? opt.width : 80;
         // Python wrap(): fold=wrap_overflow == "fold" — only "fold" chunks
@@ -833,6 +1407,78 @@ private:
             ++n;
         }
         return n;
+    }
+
+    std::vector<char32_t> cp_list() const {
+        std::vector<char32_t> cps;
+        size_t i = 0;
+        while (i < content_.size()) {
+            size_t j = i;
+            char32_t cp = unicode::decode_utf8(content_, j);
+            cps.push_back(cp);
+            i = j;
+        }
+        return cps;
+    }
+
+    size_t byte_to_cp(size_t byte) const {
+        size_t i = 0, n = 0;
+        while (i < byte && i < content_.size()) {
+            size_t j = i;
+            unicode::decode_utf8(content_, j);
+            i = j;
+            ++n;
+        }
+        return n;
+    }
+
+    size_t cp_to_byte(size_t cp) const {
+        size_t i = 0;
+        for (size_t k = 0; k < cp && i < content_.size(); ++k) {
+            size_t j = i;
+            unicode::decode_utf8(content_, j);
+            i = j;
+        }
+        return i;
+    }
+
+    std::string slice_cps(size_t from, size_t to) const {
+        const size_t b1 = cp_to_byte(from), b2 = cp_to_byte(to);
+        return content_.substr(b1, b2 - b1);
+    }
+
+    // Crop the content to at most `take` cells without splitting a
+    // codepoint (rich.cells.set_cell_size crop direction).
+    std::string crop_cells_str(size_t take) const {
+        std::string out;
+        size_t i = 0, acc = 0;
+        while (i < content_.size()) {
+            size_t j = i;
+            char32_t cp = unicode::decode_utf8(content_, j);
+            const size_t w = span_detail::cp_width(cp);
+            if (acc + w > take) break;
+            out.append(content_, i, j - i);
+            acc += w;
+            i = j;
+        }
+        return out;
+    }
+
+    // Python Text._trim_spans — drop spans starting past the end, clamp
+    // spans reaching it.
+    void trim_spans() {
+        const size_t max_offset = cp_count();
+        std::vector<Span> kept;
+        for (auto& sp : spans_) {
+            if (sp.start >= max_offset) continue;
+            if (sp.end > max_offset) sp.end = max_offset;
+            kept.push_back(std::move(sp));
+        }
+        spans_ = std::move(kept);
+    }
+
+    static char32_t ascii_lower(char32_t cp) {
+        return (cp >= 'A' && cp <= 'Z') ? cp + 32 : cp;
     }
 
     static rich::Style resolve_span(const Span& sp, const rich::Console& con) {

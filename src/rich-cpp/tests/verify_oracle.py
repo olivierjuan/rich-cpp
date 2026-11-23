@@ -53,6 +53,7 @@ TEST_CASES = [
     "from_ansi_basic",
     "highlighter_basic",
     "text_extras_basic",
+    "text_advanced",
     "table_extras",
     "box_variants",
     "panel_extras",
