@@ -302,6 +302,7 @@ private:
 };
 
 class Console;
+class StatusContext;  // forward decl: Console::status returns it by value
 
 // RAII scope for Console::use_theme (Python's context manager): pushes the
 // theme on construction, pops it on destruction.
@@ -400,6 +401,42 @@ public:
     void print(const AnyRenderable& ar);
     void print(std::string_view markup_text);
     void rule(std::string_view title = "");
+    // Python Console.out(*objects, sep=" ", end="\n"): low-level write —
+    // join with the separator, no markup, no wrap, no crop.
+    void out(std::string_view text, const char* end = "\n");
+    template<class... Args>
+    void out(Args... args) {
+        std::string joined;
+        for (const auto& a : {args...}) {
+            if (!joined.empty()) joined += " ";
+            joined += std::string(a);
+        }
+        // string_view lvalue: exact-match tie with the variadic overload
+        // resolves to the non-template (avoids infinite recursion).
+        out(std::string_view(joined));
+    }
+    // Python Console.line(count): print(NewLine(count)) — `count` newlines.
+    // NewLine is not str/Text, so no end is appended.
+    void line(size_t count = 1);
+    // Python Console.print_json: print the JSON renderable (indent=2).
+    void print_json(std::string_view json_str);
+    // Python Console.save_text/save_html/save_svg: export the console
+    // contents to a file. clear (default true) empties the record buffer
+    // afterwards — Python's export_* default.
+    void save_text(const std::string& path, bool clear = true);
+    void save_html(const std::string& path, bool clear = true,
+                   bool inline_styles = false);
+    void save_svg(const std::string& path, bool clear = true,
+                  const std::string& title = "Rich",
+                  const std::string& unique_id = "");
+    // Python Console.status: RAII status spinner bound to this console
+    // (Status = transient Live over a Spinner). A non-interactive console
+    // renders nothing (parity with Python's transient Live).
+    StatusContext status(std::string description, const char* spinner = "dots",
+                         double speed = 0.0);
+    // Python rich.reconfigure: replace this console's options with a fresh
+    // set (the stream is fixed in C++; Python's global console is stdout).
+    void reconfigure(ConsoleOptions options);
     // Python Console.push_render_hook: append a hook to the stack (print/log
     // apply hooks in push order; the snapshot is taken at call time, so a
     // hook pushed mid-render does not affect the in-flight render).
@@ -564,6 +601,29 @@ private:
     std::vector<live::Live*> live_stack_;
     bool capturing_{false};
     std::string capture_buffer_;
+};
+
+// Forward decl (core/Status.h defines it; rich_core.h keeps the dependency
+// out of the header so Status.h can include it).
+namespace status { class Status; }
+
+// Python Console.status / rich.status.Status: an RAII status spinner bound
+// to a console (Status = transient Live over a Spinner). A non-interactive
+// console renders nothing at all — parity with Python's transient Live,
+// which never emits a frame there. Interactive consoles run the
+// status::Status animation (approximation of the Live spinner, see the
+// Live/Status matrix notes).
+class RICH_EXPORT StatusContext {
+public:
+    StatusContext(std::string description, Console& con,
+                  const char* spinner, double speed);
+    ~StatusContext();
+    StatusContext(const StatusContext&) = delete;
+    StatusContext& operator=(const StatusContext&) = delete;
+    StatusContext(StatusContext&& o) noexcept : status_(std::move(o.status_)) {}
+    StatusContext& operator=(StatusContext&& o) noexcept;
+private:
+    std::shared_ptr<status::Status> status_;
 };
 
 // Python rich.console.Capture: RAII wrapper for Console::capture().
@@ -983,5 +1043,86 @@ struct Rule {
 };
 RICH_EXPORT std::vector<Segment> render_item(const Rule& r, const Console& c, const Options& o);
 RICH_EXPORT std::pair<size_t, size_t> measure_item(const Rule& r, const Console& c, const Options& o);
+
+// Python rich.styled.Styled: apply a console-resolved style (get_style) to
+// an arbitrary renderable's segments (Segment.apply_style: base +
+// segment.style; style-None segments take the base — in rich, Style + None
+// == Style). Python Text renders each line as one styled segment and the
+// console re-emits every '\n' as a standalone style-None segment, so newlines
+// are re-emitted style-None here regardless of how the inner render splits
+// them (kNoneStyle is the identity for Style::operator+).
+struct Styled {
+    AnyRenderable inner;
+    std::string style_name;  // resolved via console.get_style (theme + parse)
+};
+inline std::vector<Segment> render_item(const Styled& s, const Console& con,
+                                        const Options& opt) {
+    const Style base = con.get_style(s.style_name, "");
+    const bool apply = base.truthy();
+    std::vector<Segment> out;
+    for (const auto& seg : s.inner.render(con, opt)) {
+        size_t start = 0;
+        for (;;) {
+            const size_t nl = seg.text.find('\n', start);
+            const bool last = (nl == std::string::npos);
+            const size_t len = last ? seg.text.size() - start : nl - start;
+            if (len > 0)
+                out.push_back({seg.text.substr(start, len),
+                               apply ? base + seg.style : seg.style});
+            if (last) break;
+            out.push_back({"\n", detail::kNoneStyle()});
+            start = nl + 1;
+        }
+    }
+    return out;
+}
+inline std::pair<size_t, size_t> measure_item(const Styled& s, const Console& con,
+                                              const Options& opt) {
+    return s.inner.measure(con, opt);  // Python: child's measurement
+}
+
+// Python rich.console.NewLine: renders `count` newlines; not str/Text, so
+// print() appends no end.
+struct NewLine {
+    size_t count{1};
+};
+inline std::vector<Segment> render_item(const NewLine& nl, const Console&,
+                                        const Options&) {
+    return {Segment{std::string(nl.count, '\n'), detail::kNoneStyle()}};
+}
+inline std::pair<size_t, size_t> measure_item(const NewLine& nl, const Console&,
+                                              const Options&) {
+    return {1, nl.count};
+}
+
+// Renderable for Console.out: raw text — no markup, no wrap, no crop,
+// custom end.
+struct OutText {
+    std::string content;
+    std::string end{"\n"};
+};
+inline std::vector<Segment> render_item(const OutText& t, const Console&,
+                                        const Options& opt) {
+    const size_t width = (opt.width > 0) ? opt.width : 80;
+    // Python out(): no_wrap=True, overflow="ignore", crop=False — expand
+    // tabs, no divide, no truncate, no rstrip. Overflow::Fold stands in for
+    // "ignore" (with no_wrap no divide happens anyway; Fold is the
+    // non-truncating overflow).
+    auto out = text::wrap_detail::wrap_styled(
+        {{t.content, detail::kNoneStyle()}}, width, Overflow::Fold,
+        detail::kNoneStyle(), /*no_wrap=*/true);
+    out.push_back({t.end, detail::kNoneStyle()});
+    return out;
+}
+inline std::pair<size_t, size_t> measure_item(const OutText& t, const Console&,
+                                              const Options&) {
+    size_t max_line = 0, line = 0;
+    for (const char ch : t.content) {
+        if (ch == '\n') { max_line = std::max(max_line, line); line = 0; }
+        else ++line;
+    }
+    max_line = std::max(max_line, line);
+    return {max_line, max_line};
+}
 
 } // namespace rich

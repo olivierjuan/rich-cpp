@@ -4,6 +4,9 @@
 #include "Emoji.h"
 #include "Palette.h"
 #include "Ansi.h"
+#include "Status.h"
+#include <json/Json.h>
+#include <fstream>
 #include <sstream>
 #include <cstdlib>
 #include <cstdio>
@@ -1093,6 +1096,110 @@ void Console::print(std::string_view markup_text) {
 void Console::rule(std::string_view title) {
     size_t w = (options_.width > 0) ? options_.width : detect_terminal_width();
     print(AnyRenderable(Rule{std::string(title), w}));
+}
+
+void Console::out(std::string_view text, const char* end) {
+    // Python out(): print(..., no_wrap=True, overflow="ignore",
+    // crop=False) — the renderable emits per-line pieces and style-None
+    // newlines itself, and print's crop=False path skips
+    // split_and_crop_lines entirely (no wrap, no crop, no rstrip).
+    init_terminal();
+    size_t active_w = (options_.width > 0) ? options_.width : detect_terminal_width();
+    Options opt{.width = active_w};
+    auto renderables = std::vector<AnyRenderable>{
+        AnyRenderable(OutText{std::string(text), std::string(end)})};
+    for (const auto& hook : render_hooks_)
+        renderables = hook->process_renderables(renderables);
+    for (const auto& r : renderables)
+        emit_segments(r.print_render(*this, opt));
+}
+
+void Console::line(size_t count) {
+    print(AnyRenderable(NewLine{count}));
+}
+
+void Console::print_json(std::string_view json_str) {
+    // Python: JSON(json_str, indent=2) then print — JSON is not str/Text, so
+    // no end newline is joined by print.
+    print(json_view::json(json_str));
+}
+
+namespace {
+// Python save_*: open(path, "w", encoding="utf-8") — text-mode write
+// translates '\n' to os.linesep on Windows; the content here is already
+// plain (export_text) and consumers read it back with universal newlines, so
+// a binary write is byte-equivalent for the round-trip.
+void write_utf8_file(const std::string& path, const std::string& content) {
+    std::ofstream f(path, std::ios::binary);
+    f.write(content.data(), static_cast<std::streamsize>(content.size()));
+}
+} // namespace
+
+void Console::save_text(const std::string& path, bool clear) {
+    write_utf8_file(path, export_text());
+    if (clear) {
+        record_buffer_.clear();
+        record_segments_.clear();
+    }
+}
+
+void Console::save_html(const std::string& path, bool clear, bool inline_styles) {
+    write_utf8_file(path, export_html(inline_styles));
+    if (clear) {
+        record_buffer_.clear();
+        record_segments_.clear();
+    }
+}
+
+void Console::save_svg(const std::string& path, bool clear,
+                       const std::string& title, const std::string& unique_id) {
+    write_utf8_file(path, export_svg(title, unique_id));
+    if (clear) {
+        record_buffer_.clear();
+        record_segments_.clear();
+    }
+}
+
+StatusContext::StatusContext(std::string description, Console& con,
+                             const char* spinner, double speed) {
+    // Python: Status = Live(Spinner(...), transient=True). A transient Live
+    // renders nothing on a non-interactive console, so the animation only
+    // starts for interactive consoles (record/file consoles stay silent).
+    if (con.is_interactive()) {
+        status_ = std::make_shared<status::Status>(std::move(description),
+                                                   spinner, speed);
+        status_->start(con);
+    }
+}
+
+StatusContext::~StatusContext() {
+    if (status_) status_->stop();
+}
+
+StatusContext& StatusContext::operator=(StatusContext&& o) noexcept {
+    if (this != &o) {
+        if (status_) status_->stop();
+        status_ = std::move(o.status_);
+    }
+    return *this;
+}
+
+StatusContext Console::status(std::string description, const char* spinner,
+                              double speed) {
+    return StatusContext(std::move(description), *this, spinner, speed);
+}
+
+void Console::reconfigure(ConsoleOptions options) {
+    options_ = options;
+    // Mirror the ctor's env fallback for an unset width/height.
+    if (options_.width == 0) {
+        if (const std::optional<size_t> c = detail::env_size("COLUMNS"))
+            options_.width = *c - (options_.legacy_windows ? 1 : 0);
+    }
+    if (options_.height == 0) {
+        if (const std::optional<size_t> l = detail::env_size("LINES"))
+            options_.height = *l;
+    }
 }
 
 bool Console::is_terminal() const {

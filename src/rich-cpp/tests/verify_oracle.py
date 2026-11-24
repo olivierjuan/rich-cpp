@@ -77,6 +77,7 @@ TEST_CASES = [
     "markup_escape",
     "prompt_basic",
     "group_basic",
+    "console_extras",
 ]
 
 # Per-test piped stdin for the C++ runner (the Python oracle scripts its

@@ -24,9 +24,11 @@
 #include <Filesize.h>
 #include <highlight/Syntax.h>
 #include <markdown/Markdown.h>
+#include <RichPrint.h>
 #include <cassert>
 #include <iostream>
 #include <sstream>
+#include <fstream>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -480,7 +482,11 @@ int main(int argc, char* argv[]) {
                                 "\n"
                                 "| a\\|b | c |\n"
                                 "|---|---|\n"
-                                "| 1 | 2 |\n";
+                                "| 1 | 2 |\n"
+                                "\n"
+                                "![alt text](https://example.com/img/logo.png)\n"
+                                "\n"
+                                "![](https://example.com/deep/path/image.png)\n";
         mc.print(rich::markdown::markdown(doc, false));
         std::cout << mc.export_text();
         return 0;
@@ -576,12 +582,12 @@ int main(int argc, char* argv[]) {
             o.line_no = line;
             return o;
         };
-        lc.log({std::string_view("hello world"), std::string_view("42")}, lo(392));
-        lc.log({std::string_view("hello world"), std::string_view("42")}, lo(393));
-        lc.log({std::string_view("[red]styled[/] message")}, lo(394));
+        lc.log({std::string_view("hello world"), std::string_view("42")}, lo(396));
+        lc.log({std::string_view("hello world"), std::string_view("42")}, lo(397));
+        lc.log({std::string_view("[red]styled[/] message")}, lo(398));
         const std::string fifty(50, 'a');
-        lc.log({std::string_view(fifty)}, lo(395));
-        lc.log({}, lo(396));
+        lc.log({std::string_view(fifty)}, lo(399));
+        lc.log({}, lo(400));
         std::cout << lc.export_text();
         return 0;
     } else if (test_name == "log_sgr") {
@@ -2849,6 +2855,62 @@ int main(int argc, char* argv[]) {
         cols.push_back(group_of("wide one", "wide two", false));
         console.print(
             rich::decorator::columns(std::move(cols), /*spacing=*/2, /*max_columns=*/0));
+    } else if (test_name == "console_extras") {
+        // Mirror of oracle_gen.py console_extras: the Console convenience
+        // extras (print_json, line, out, status, save_text) + Styled + the
+        // top-level rich::print API. The global-console part writes to
+        // std::cout BEFORE the rest of the output (same byte order as the
+        // Python side).
+        std::ostringstream oss;
+        rich::ConsoleOptions o{.width = 60, .record = true,
+                               .legacy_windows = false, .no_color = true};
+        rich::Console c(oss, o);
+        c.print_json("{\"a\": 1, \"b\": [true, null, \"x\"], \"c\": {\"d\": \"e\"}}");
+        c.line(2);
+        c.out(std::string("[bold]literal[/bold] ") + std::string(70, 'z'));
+        c.out("a", "b");
+        {
+            auto st = c.status("working");
+            c.print("inside status");
+        }
+        const std::string tmp = "richcpp_console_extras.txt";
+        c.save_text(tmp);
+        std::ifstream fin(tmp, std::ios::binary);
+        std::ostringstream saved_oss;
+        saved_oss << fin.rdbuf();
+        std::remove(tmp.c_str());
+        const std::string saved = saved_oss.str();
+        const bool cleared = c.export_text().empty();
+        rich::ConsoleOptions o2{.width = 60, .force_terminal = true,
+                                .color_system = rich::ColorSystem::EightBit,
+                                .no_color = false, .legacy_windows = false};
+        std::ostringstream oss2;
+        rich::Console c2(oss2, o2);
+        c2.print(rich::AnyRenderable(
+            rich::Styled{rich::AnyRenderable(rich::StyledText{"hello"}), "red"}));
+        c2.print(rich::AnyRenderable(
+            rich::Styled{rich::AnyRenderable(rich::StyledText{"a\nb"}), "red"}));
+        c2.print(rich::AnyRenderable(
+            rich::Styled{rich::AnyRenderable(rich::StyledText{"[bold]a[/]b"}), "red"}));
+        rich::reconfigure(
+            rich::ConsoleOptions{.width = 40, .no_color = true,
+                                 .legacy_windows = false});
+        // Capture the global console's bytes (plain text: no_color +
+        // non-TTY) so they land on std::cout with the same byte semantics
+        // as the Python side (whose stdout is newline-reconfigured below
+        // to skip the platform \n -> \r\n translation).
+        std::string global;
+        {
+            rich::Capture cap(rich::get_console());
+            rich::print("global console", "multi arg");
+            rich::print(std::string("wrap test ") + std::string(33, 'w'));
+            rich::print_json("{\"k\": [1, 2]}");
+            global = cap.get();
+        }
+        std::cout << global << oss.str() << "S" << oss2.str()
+                  << "cleared=" << (cleared ? "True" : "False")
+                  << " saved_len=" << saved.size();
+        return 0;
     } else {
         std::cerr << "Unknown test: " << test_name << "\n";
         return 1;

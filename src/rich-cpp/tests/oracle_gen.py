@@ -311,6 +311,10 @@ def generate_python_oracle(test_name: str) -> str:
             "| a\\|b | c |\n"
             "|---|---|\n"
             "| 1 | 2 |\n"
+            "\n"
+            "![alt text](https://example.com/img/logo.png)\n"
+            "\n"
+            "![](https://example.com/deep/path/image.png)\n"
         )
         c2 = Console(file=sink, width=60, record=True, legacy_windows=False)
         c2.print(Markdown(doc, hyperlinks=False))
@@ -1943,6 +1947,59 @@ def generate_python_oracle(test_name: str) -> str:
             else:
                 os.environ["NO_COLOR"] = saved
         return out
+    elif test_name == "console_extras":
+        # Console convenience extras + the top-level rich module API + the
+        # Styled renderable:
+        # (a) print_json — JSON renderable on the console (indent=2);
+        # (b) line(count) — count newlines (NewLine, no end appended);
+        # (c) out() — no markup, no wrap, no crop, multi-arg sep join;
+        # (d) status() on a non-interactive console renders nothing
+        #     (Status = transient Live, which never emits a frame there);
+        # (e) save_text — record buffer to a temp file, then cleared
+        #     (clear=True default);
+        # (f) Styled — base + segment style, newlines stay plain, on a
+        #     forced 256-color terminal (explicit no_color=False so the
+        #     harness NO_COLOR env cannot interfere);
+        # (g) rich.reconfigure/print/print_json — global console on real
+        #     stdout: the bytes land BEFORE the returned string, exactly
+        #     like the C++ side (both write to their process stdout).
+        import os
+        import tempfile
+
+        from rich.styled import Styled
+
+        out = io.StringIO()
+        c = Console(file=out, width=60, record=True, legacy_windows=False,
+                    no_color=True)
+        c.print_json('{"a": 1, "b": [true, null, "x"], "c": {"d": "e"}}')
+        c.line(2)
+        c.out("[bold]literal[/bold] " + "z" * 70)
+        c.out("a", "b")
+        with c.status("working"):
+            c.print("inside status")
+        tmp = os.path.join(tempfile.gettempdir(), "richcpp_console_extras.txt")
+        c.save_text(tmp)
+        saved = open(tmp, "r", encoding="utf-8").read()
+        os.unlink(tmp)
+        cleared = len(c.export_text(clear=False)) == 0
+        sink2 = io.StringIO()
+        c2 = Console(file=sink2, width=60, force_terminal=True,
+                     color_system="256", no_color=False,
+                     legacy_windows=False)
+        c2.print(Styled("hello", "red"))
+        c2.print(Styled("a\nb", "red"))
+        c2.print(Styled("[bold]a[/]b", "red"))
+        import rich
+        # Byte-exact oracle: skip the platform \n -> \r\n translation of
+        # sys.stdout (the C++ side captures the global console's bytes
+        # without newline translation).
+        sys.stdout.reconfigure(newline="")
+        rich.reconfigure(width=40, legacy_windows=False, no_color=True)
+        rich.print("global console", "multi arg")
+        rich.print("wrap test " + "w" * 33)
+        rich.print_json('{"k": [1, 2]}')
+        return (out.getvalue() + "S" + sink2.getvalue()
+                + f"cleared={cleared} saved_len={len(saved)}")
     return c.export_text()
 
 def main():
