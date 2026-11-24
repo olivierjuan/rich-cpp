@@ -850,11 +850,14 @@ public:
         std::optional<bool> visible;
     };
 
-    // Python Progress(columns, expand, speed_estimate_period, disable).
+    // Python Progress(columns, expand, speed_estimate_period, disable,
+    // transient). transient is forwarded to the internal Live (Python);
+    // on stop() the rendered region is erased and the cursor restored.
     explicit Progress(std::vector<AnyColumn> columns = {}, bool expand = false,
-                      double speed_estimate_period = 30.0, bool disable = false)
+                      double speed_estimate_period = 30.0, bool disable = false,
+                      bool transient = false)
         : expand_(expand), speed_estimate_period_(speed_estimate_period),
-          disable_(disable) {
+          disable_(disable), transient_(transient) {
         if (columns.empty()) columns_ = get_default_columns();
         else columns_ = std::move(columns);
     }
@@ -959,27 +962,47 @@ public:
     }
     double now() const { return get_time_ ? get_time_() : 0.0; }
 
-    // Python start(): live.start(refresh=auto_refresh). A disabled progress
-    // never starts.
+    // Python start(): live.start(refresh=True) — hide the cursor on a
+    // terminal (Console.show_cursor gate: is_terminal and not dumb), then
+    // render the initial frame. A disabled progress never starts.
     void start() {
-        if (disable_) return;
+        if (disable_ || started_) return;
         started_ = true;
+        if (console_ && console_->is_terminal())
+            console_->control(rich::Control::show_cursor(false));
+        refresh();
     }
 
-    // Python refresh(): re-render when enabled and started. In-place
-    // re-rendering needs an INTERACTIVE terminal (Python's live hook acts
-    // only when console.is_interactive); on file/record consoles — including
-    // force_terminal — nothing is emitted. Approximation on real TTYs: a
-    // plain re-render without the cursor repositioning Python's LiveRender
-    // hook applies.
+    // Python refresh(): re-render in place only while the console is
+    // interactive — the LiveRender hook emits position_cursor (over the
+    // previously rendered region) followed by the frame, no trailing
+    // newline (LiveRender yields its lines without a final newline). On
+    // file/record consoles — including force_terminal + dumb — nothing is
+    // emitted.
     void refresh() {
         if (disable_ || !started_ || !console_) return;
-        if (console_->is_interactive()) emit_frame();
+        if (console_->is_interactive()) {
+            const size_t h = frame_height();
+            if (last_rendered_height_ > 0)
+                console_->control(
+                    rich::Control::position_cursor(last_rendered_height_));
+            emit_frame_raw();
+            last_rendered_height_ = h;
+        }
     }
 
-    // Python stop(): render the final frame to the bound console, then one
-    // extra newline on a terminal (Python console.line()). A disabled or
-    // never-started progress renders nothing.
+    // Python stop(): Progress.stop -> live.stop() then, on non-interactive
+    // consoles, console.print() (a blank line). Live.stop: final refresh
+    // (interactive: position_cursor + frame; file/record: the frame renders
+    // through the hook only when not transient — a transient live renders
+    // nothing at all on a non-interactive console), then console.line()
+    // (gated by is_terminal and last_render_height) and show_cursor(True)
+    // (gated by is_terminal; the dumb guard drops the code); transient
+    // (not alt-screen) then restores the cursor over the rendered region —
+    // restore_cursor uses last_render_height, which is 0 when nothing was
+    // ever rendered (empty control, no bytes) — and console.control is
+    // gated by the dumb-terminal guard only, not is_terminal. A disabled
+    // or never-started progress renders nothing.
     void stop() {
         if (disable_ || !started_) {
             started_ = false;
@@ -987,10 +1010,30 @@ public:
         }
         started_ = false;
         if (console_) {
-            emit_frame();
-            if (console_->is_terminal()) console_->print("");
+            const size_t h = frame_height();
+            const bool final_render = console_->is_interactive() || !transient_;
+            if (final_render) {
+                if (console_->is_interactive() && last_rendered_height_ > 0)
+                    console_->control(rich::Control::position_cursor(
+                        last_rendered_height_));
+                emit_frame_raw();
+                last_rendered_height_ = h;
+            }
+            if (console_->is_terminal() && last_rendered_height_ > 0)
+                console_->print("");
+            if (console_->is_terminal())
+                console_->control(rich::Control::show_cursor(true));
+            if (transient_)
+                console_->control(
+                    rich::Control::restore_cursor(last_rendered_height_));
+            if (!console_->is_interactive()) console_->print("");
         }
     }
+
+    // Python LiveRender.last_render_height: the number of lines in the
+    // current frame, rendered at the console's active width (pad=False,
+    // like LiveRender.__rich_console__). Defined after ProgressFrame.
+    size_t frame_height() const;
 
     // ── file tracking (Python Progress.open / Progress.wrap_file) ──────────
 
@@ -1048,10 +1091,13 @@ public:
     }
 
 private:
-    // One frame of the current task table to the bound console (Python
-    // LiveRender path: render at console width, no line padding, trailing
-    // newline from the surrounding print).
-    void emit_frame() const;
+    // One frame of the current task table to the bound console — the
+    // Python LiveRender path: rendered at the console width, split/cropped
+    // like print, but WITHOUT the table's trailing newline (LiveRender
+    // yields its lines without a final newline; the trailing newline comes
+    // from console.line() at stop or an explicit print). Defined after
+    // ProgressFrame.
+    void emit_frame_raw() const;
 
     std::vector<AnyColumn> columns_;
     std::vector<Task> tasks_;
@@ -1059,8 +1105,12 @@ private:
     bool expand_;
     double speed_estimate_period_;
     bool disable_{false};
+    bool transient_{false};
     rich::Console* console_{nullptr};
     bool started_{false};
+    // The last frame's rendered height; drives position_cursor /
+    // restore_cursor / the stop() line() gate (0 until a frame renders).
+    size_t last_rendered_height_{0};
     std::function<double()> get_time_{[] { return 0.0; }};
 };
 
@@ -1082,15 +1132,29 @@ struct ProgressFrame {
 inline std::vector<rich::Segment> render_item(const ProgressFrame& f,
                                               const rich::Console& c,
                                               const rich::Options& o) {
-    return f.progress->render(c, o, f.progress->now());
+    auto segs = f.progress->render(c, o, f.progress->now());
+    // LiveRender yields the frame lines without a trailing newline
+    // (loop_last: newlines only between lines); the grid table ends its
+    // last line with '\n' — drop it.
+    if (!segs.empty() && segs.back().text == "\n") segs.pop_back();
+    return segs;
 }
 inline std::pair<size_t, size_t> measure_item(const ProgressFrame& f,
                                               const rich::Console& c,
                                               const rich::Options& o) {
     return f.progress->measure(c, o);
 }
-inline void Progress::emit_frame() const {
+inline void Progress::emit_frame_raw() const {
+    // The frame renderable strips its trailing newline (LiveRender
+    // semantics); print() applies the split/crop + buffer/record pipeline.
     console_->print(rich::AnyRenderable(ProgressFrame{this}));
+}
+inline size_t Progress::frame_height() const {
+    if (!console_) return 0;
+    rich::Options ro{.width = console_->active_width()};
+    const auto lines = console_->render_lines(
+        {rich::AnyRenderable(ProgressFrame{this})}, ro, nullptr, false);
+    return lines.size();
 }
 
 // ── rich.progress._Reader ────────────────────────────────────────────────────

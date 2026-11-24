@@ -366,6 +366,7 @@ std::string crop_cells(std::string_view sv, size_t take) {
     }
     return cut;
 }
+} // namespace
 
 // Port of rich.segment.Segment.split_and_crop_lines(segments, length,
 // pad=False, include_new_lines=True), flattened into one stream:
@@ -419,7 +420,6 @@ std::vector<Segment> split_and_crop_lines(std::vector<Segment>&& segments, size_
     }
     return out;
 }
-} // namespace
 
 void Console::emit_segments(const std::vector<Segment>& segs) {
     // Python _render_buffer: auto-detected None color system (non-TTY or
@@ -684,6 +684,31 @@ Control Control::title(std::string title) {
     c.title = std::move(title);
     return Control({c});
 }
+Control Control::restore_cursor(size_t height) {
+    // Python LiveRender.restore_cursor: shape None -> empty Control; else
+    // \r + (CURSOR_UP 1, ERASE_IN_LINE 2) repeated `height` times.
+    if (height == 0) return Control();
+    std::vector<ControlCode> codes;
+    codes.push_back(ControlCode{ControlType::CarriageReturn});
+    for (size_t i = 0; i < height; ++i) {
+        codes.push_back(ControlCode{ControlType::CursorUp, 1});
+        codes.push_back(ControlCode{ControlType::EraseInLine, 2});
+    }
+    return Control(std::move(codes));
+}
+Control Control::position_cursor(size_t height) {
+    // Python LiveRender.position_cursor: CARRIAGE_RETURN, ERASE_IN_LINE 2,
+    // then (CURSOR_UP 1, ERASE_IN_LINE 2) repeated (height - 1) times.
+    // height == 0 is not called (callers guard on last_render_height > 0).
+    std::vector<ControlCode> codes;
+    codes.push_back(ControlCode{ControlType::CarriageReturn});
+    codes.push_back(ControlCode{ControlType::EraseInLine, 2});
+    for (size_t i = 1; i < height; ++i) {
+        codes.push_back(ControlCode{ControlType::CursorUp, 1});
+        codes.push_back(ControlCode{ControlType::EraseInLine, 2});
+    }
+    return Control(std::move(codes));
+}
 
 void Console::control(const Control& c) {
     // Python Console.control: guard on is_dumb_terminal only (a non-terminal
@@ -876,6 +901,65 @@ std::vector<std::vector<Segment>> fold_line(const std::vector<Segment>& line, si
 }
 } // namespace
 
+// Python Console.log composes the time/message/path row (LogRender) as a
+// renderable, passes it through the render-hook snapshot, and renders each
+// survivor with the console options (no split_and_crop — the log table
+// manages its own width). The row is captured fully composed so a hook can
+// replace, duplicate, or drop it.
+struct LogRow {
+    std::vector<std::vector<Segment>> physical;  // physical message lines
+    std::string time_str;
+    bool omit_time{false};
+    std::string path_str;  // includes ":line"
+    Style time_style;
+    Style path_style;
+    size_t W{0};
+    size_t N{0};
+    size_t tcol{0};
+    size_t pcol{0};
+};
+inline std::vector<Segment> render_item(const LogRow& row, const Console& con,
+                                        const Options& /*opt*/) {
+    (void)con;
+    // Table.grid(padding=(0,1)) layout, one grid row per physical message
+    // line: [time cell][1][message cell (fold, padded to N)][1][path cell].
+    // The time cell's trailing pad space is part of the (styled) time cell;
+    // the message pad and the pre-path separator are unstyled.
+    std::vector<Segment> flat;
+    for (size_t li = 0; li < row.physical.size(); ++li) {
+        const auto folded = fold_line(row.physical[li], row.N);
+        for (size_t fi = 0; fi < folded.size(); ++fi) {
+            const bool first_line = (li == 0 && fi == 0);
+            if (!row.time_str.empty()) {
+                flat.push_back({first_line && !row.omit_time ? row.time_str
+                                                             : std::string(row.tcol, ' '),
+                                row.time_style});
+                flat.push_back({std::string(" "), row.time_style});
+            }
+            size_t cells = 0;
+            for (const auto& s : folded[fi])
+                cells += unicode::string_cell_len(s.text);
+            for (const auto& s : folded[fi]) flat.push_back(s);
+            if (cells < row.N) flat.push_back({std::string(row.N - cells, ' '), Style{}});
+            if (!row.path_str.empty()) {
+                flat.push_back({std::string(" "), Style{}});
+                flat.push_back(Segment{
+                    first_line ? std::string(row.path_str) : std::string(row.pcol, ' '),
+                    first_line ? row.path_style : Style{}});
+            }
+            if (fi + 1 < folded.size() || li + 1 < row.physical.size())
+                flat.push_back({std::string("\n"), Style{}});
+        }
+        // Python Table rows end with a '\n' (same as print's trailing newline).
+        flat.push_back({std::string("\n"), Style{}});
+    }
+    return flat;
+}
+inline std::pair<size_t, size_t> measure_item(const LogRow& row, const Console&,
+                                              const Options&) {
+    return {row.W, row.physical.size()};
+}
+
 void Console::log(std::initializer_list<std::string_view> objects, LogOptions opts) {
     init_terminal();
     const size_t W = (options_.width > 0) ? options_.width : detect_terminal_width();
@@ -928,38 +1012,27 @@ void Console::log(std::initializer_list<std::string_view> objects, LogOptions op
     const Style time_style = get_style("log.time");
     const Style path_style = get_style("log.path");
 
-    // Table.grid(padding=(0,1)) layout, one grid row per physical message
-    // line: [time cell][1][message cell (fold, padded to N)][1][path cell].
-    // The time cell's trailing pad space is part of the (styled) time cell;
-    // the message pad and the pre-path separator are unstyled.
-    std::vector<Segment> flat;
-    for (size_t li = 0; li < physical.size(); ++li) {
-        const auto folded = fold_line(physical[li], N);
-        for (size_t fi = 0; fi < folded.size(); ++fi) {
-            const bool first_line = (li == 0 && fi == 0);
-            if (opts.show_time) {
-                flat.push_back({first_line && !omit ? time_str : std::string(tcol, ' '),
-                                time_style});
-                flat.push_back({std::string(" "), time_style});
-            }
-            size_t cells = 0;
-            for (const auto& s : folded[fi])
-                cells += unicode::string_cell_len(s.text);
-            for (const auto& s : folded[fi]) flat.push_back(s);
-            if (cells < N) flat.push_back({std::string(N - cells, ' '), Style{}});
-            if (!path_str.empty()) {
-                flat.push_back({std::string(" "), Style{}});
-                flat.push_back(Segment{
-                    first_line ? std::string(path_str) : std::string(pcol, ' '),
-                    first_line ? path_style : Style{}});
-            }
-            if (fi + 1 < folded.size() || li + 1 < physical.size())
-                flat.push_back({std::string("\n"), Style{}});
-        }
-        // Python Table rows end with a '\n' (same as print's trailing newline).
-        flat.push_back({std::string("\n"), Style{}});
-    }
-    emit_segments(flat);
+    // Python: renderables = [self._log_render(...)] passes through the
+    // render-hook snapshot (push order), then every surviving renderable is
+    // rendered with the console options (no split_and_crop — the log table
+    // already fits W).
+    LogRow row;
+    row.physical = physical;
+    row.time_str = time_str;
+    row.omit_time = omit;
+    row.path_str = path_str;
+    row.time_style = time_style;
+    row.path_style = path_style;
+    row.W = W;
+    row.N = N;
+    row.tcol = tcol;
+    row.pcol = pcol;
+    auto renderables = std::vector<AnyRenderable>{AnyRenderable(row)};
+    for (const auto& hook : render_hooks_)
+        renderables = hook->process_renderables(renderables);
+    Options ropt{.width = W};
+    for (const auto& r : renderables)
+        emit_segments(r.render(*this, ropt));
 }
 
 std::string Console::input(std::string_view prompt, bool markup, bool password,
@@ -1038,18 +1111,15 @@ bool Console::is_terminal() const {
 }
 
 bool Console::is_interactive() const {
-    // Python: is_terminal and not is_dumb_terminal and file.isatty().
-    // force_terminal alone does not count (a forced-terminal file console
-    // is terminal-ish but not interactive).
-    if (!is_terminal() || is_dumb_terminal()) return false;
-    if (&os_ != &std::cout && &os_ != &std::cerr) return false;
-#ifdef _WIN32
-    int fd = (&os_ == &std::cout) ? _fileno(stdout) : _fileno(stderr);
-    return _isatty(fd) != 0;
-#else
-    int fd = (&os_ == &std::cout) ? fileno(stdout) : fileno(stderr);
-    return isatty(fd) != 0;
-#endif
+    // Python Console ctor: is_interactive = is_terminal and not
+    // is_dumb_terminal (force_interactive unset). is_terminal already
+    // folds in force_terminal / isatty — a forced-terminal file console IS
+    // interactive (verified: Live renders in place for it).
+    return is_terminal() && !is_dumb_terminal();
+}
+
+size_t Console::active_width() const noexcept {
+    return options_.width > 0 ? options_.width : detect_terminal_width();
 }
 
 std::optional<ColorSystem> Console::active_color_system() const {

@@ -13,8 +13,10 @@
 #include <utility>
 #include <cstdint>
 #include <algorithm>
+#include <limits>
 #include <cctype>
 #include <ctime>
+#include <cstdlib>
 #include <optional>
 
 namespace rich {
@@ -134,6 +136,14 @@ namespace detail {
 // pieces carry and whose repr must appear in export_svg's unique_id hash.
 RICH_EXPORT const Style& kNoneStyle();
 } // namespace detail
+
+// Port of rich.segment.Segment.split_and_crop_lines(segments, length,
+// pad=False, include_new_lines=True), flattened into one stream: every '\n'
+// becomes a standalone style=None segment and each line is cropped to
+// `length` cells at cell boundaries (no padding). Used by Console::print and
+// the Progress live-frame emission.
+RICH_EXPORT std::vector<Segment> split_and_crop_lines(std::vector<Segment>&&,
+                                                      size_t);
 
 // Python rich.text.OverflowMethod / ConsoleOptions.overflow (None → "fold").
 enum class Overflow { Fold, Crop, Ellipsis };
@@ -353,10 +363,39 @@ struct ScreenUpdate {
     int y{0};
 };
 
+namespace detail {
+// Python Console ctor: COLUMNS/LINES are honored only when the value is all
+// digits (str.isdigit); empty or overflowing values are ignored.
+inline std::optional<size_t> env_size(const char* name) noexcept {
+    const char* v = std::getenv(name);
+    if (v == nullptr || *v == '\0') return std::nullopt;
+    size_t n = 0;
+    for (const char* p = v; *p; ++p) {
+        if (*p < '0' || *p > '9') return std::nullopt;
+        if (n > (std::numeric_limits<size_t>::max() - 9) / 10) return std::nullopt;
+        n = n * 10 + static_cast<size_t>(*p - '0');
+    }
+    return n;
+}
+} // namespace detail
+
 class RICH_EXPORT Console {
 public:
     explicit Console(std::ostream& os = std::cout, ConsoleOptions options = {}) noexcept
-        : os_(os), options_(options), theme_stack_{default_styles()} {}
+        : os_(os), options_(options), theme_stack_{default_styles()} {
+        // Python Console ctor: when width/height are not set (C++ 0 = auto),
+        // the COLUMNS/LINES env vars are read; non-numeric values are
+        // ignored (Python str.isdigit()). COLUMNS is decremented by one on
+        // legacy Windows, mirroring Python's int(columns) - self.legacy_windows.
+        if (options_.width == 0) {
+            if (const std::optional<size_t> c = detail::env_size("COLUMNS"))
+                options_.width = *c - (options_.legacy_windows ? 1 : 0);
+        }
+        if (options_.height == 0) {
+            if (const std::optional<size_t> l = detail::env_size("LINES"))
+                options_.height = *l;
+        }
+    }
 
     void print(const AnyRenderable& ar);
     void print(std::string_view markup_text);
@@ -461,10 +500,10 @@ public:
     // Python Console.is_dumb_terminal: exactly TERM == "dumb" (no TERM ->
     // false). Control codes (alt screen, cursor) are suppressed on dumb.
     bool is_dumb_terminal() const;
-    // Python Console.is_interactive: is_terminal AND not dumb AND the
-    // underlying stream is a real TTY (file/record consoles and
-    // force_terminal alone do NOT count — Live re-renders in place only
-    // while interactive).
+    // Python Console.is_interactive: is_terminal AND not dumb (the Python
+    // ctor computes it from those two; force_interactive unset). A
+    // forced-terminal file console counts — Live/Progress re-render in
+    // place for it.
     bool is_interactive() const;
     // Python Console._color_system: explicit option wins; auto-detect is
     // nullopt for non-TTY/dumb terminals (=> render plain, no SGR, no links)
@@ -494,6 +533,9 @@ public:
     std::vector<std::vector<Segment>> render_lines(
         const std::vector<AnyRenderable>& renderables, const Options& opt,
         const Style* style, bool pad = true) const;
+    // The effective render width (options width, or terminal detection when
+    // unset) — what print/log/rule use.
+    size_t active_width() const noexcept;
 
 private:
     friend class Capture;
@@ -731,6 +773,14 @@ public:
     static Control show_cursor(bool show);
     static Control alt_screen(bool enable);  // enable -> also Home
     static Control title(std::string title);
+    // Python LiveRender.restore_cursor: \r then (ESC[1A ESC[2K) * height —
+    // erase the rendered region and move the cursor up over it (transient
+    // Live/Progress stop).
+    static Control restore_cursor(size_t height);
+    // Python LiveRender.position_cursor: \r ESC[2K then (ESC[1A ESC[2K) *
+    // (height - 1) — jump to the top of the previously rendered region
+    // before re-rendering (interactive Live/Progress refresh).
+    static Control position_cursor(size_t height);
 
     // Python Control.__str__: the rendered escape bytes.
     std::string str() const noexcept { return text_; }

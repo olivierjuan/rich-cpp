@@ -28,12 +28,28 @@
 #include <iostream>
 #include <sstream>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 #ifdef _WIN32
 #  include <io.h>
 #  include <fcntl.h>
 #endif
+
+namespace {
+// setenv/unsetenv are POSIX; MSVC's C++ headers declare neither (use
+// _putenv_s on Windows; setenv/unsetenv elsewhere).
+#ifdef _WIN32
+inline void set_env(const char* k, const char* v) { _putenv_s(k, v); }
+// _putenv_s(k, nullptr) fastfails in MSVC CRT 14.52; an empty value is
+// ignored by every consumer here (env_size / str.isdigit), so "unset"
+// means set-to-empty. The process exits at the end of the oracle case.
+inline void unset_env(const char* k) { _putenv_s(k, ""); }
+#else
+inline void set_env(const char* k, const char* v) { setenv(k, v, 1); }
+inline void unset_env(const char* k) { unsetenv(k); }
+#endif
+} // namespace
 
 int main(int argc, char* argv[]) {
 #ifdef _WIN32
@@ -673,11 +689,7 @@ int main(int argc, char* argv[]) {
         // export_text() filters control segments, so compare stream bytes.
         // Console.control() is a no-op on dumb terminals — mirror the Python
         // _environ override by setting TERM for this process.
-#ifdef _WIN32
-        _putenv_s("TERM", "xterm-256color");
-#else
-        setenv("TERM", "xterm-256color", 1);
-#endif
+        set_env("TERM", "xterm-256color");
         rich::ConsoleOptions co{.width = 60, .height = 25, .record = true,
                                 .legacy_windows = false,
                                 .force_terminal = true,
@@ -1996,9 +2008,104 @@ int main(int argc, char* argv[]) {
             }
             assert(threw);
         }
+        // (g) transient progress on a non-dumb console: stop() erases the
+        // frame region and restores the cursor (restore_cursor control —
+        // gated by the dumb guard only, not is_terminal); (h) non-transient
+        // control. TERM switched in-process (restored after).
+        std::string g_out;
+        std::string h_out;
+        std::string i_out;
+        std::string j_out;
+        {
+            const std::string saved_term =
+                std::string(getenv("TERM") ? getenv("TERM") : "");
+            set_env("TERM", "xterm-256color");
+            {
+                std::ostringstream g_oss;
+                rich::ConsoleOptions g_opts{.width = 60, .height = 25,
+                                            .record = false,
+                                            .legacy_windows = false,
+                                            .no_color = true};
+                rich::Console g_console(g_oss, g_opts);
+                auto clock3 = std::make_shared<double>(200.0);
+                rich::progress::Progress p5({}, false, 30.0, false, true);
+                p5.set_console(&g_console);
+                p5.set_get_time([clock3] { return *clock3; });
+                int t5 = p5.add_task("Reading", 100, 0, true, true, 200.0);
+                p5.start();
+                *clock3 = 210.0;
+                p5.advance(t5, 50, 210.0);
+                p5.stop();
+                g_out = g_oss.str();
+            }
+            {
+                std::ostringstream h_oss;
+                rich::ConsoleOptions h_opts{.width = 60, .height = 25,
+                                            .record = false,
+                                            .legacy_windows = false,
+                                            .no_color = true};
+                rich::Console h_console(h_oss, h_opts);
+                auto clock4 = std::make_shared<double>(200.0);
+                rich::progress::Progress p6({}, false, 30.0, false, false);
+                p6.set_console(&h_console);
+                p6.set_get_time([clock4] { return *clock4; });
+                int t6 = p6.add_task("Reading", 100, 0, true, true, 200.0);
+                p6.start();
+                *clock4 = 210.0;
+                p6.advance(t6, 50, 210.0);
+                p6.stop();
+                h_out = h_oss.str();
+            }
+            // (i)/(j) same shapes on forced-terminal (interactive) consoles:
+            // start hides the cursor and renders the initial frame; stop
+            // re-renders in place via position_cursor, adds a blank line
+            // (console.line), re-shows the cursor, and (i) transient
+            // additionally restores the cursor.
+            {
+                std::ostringstream i_oss;
+                rich::ConsoleOptions i_opts{.width = 60, .height = 25,
+                                            .record = false,
+                                            .legacy_windows = false,
+                                            .no_color = true,
+                                            .force_terminal = true};
+                rich::Console i_console(i_oss, i_opts);
+                auto clock5 = std::make_shared<double>(300.0);
+                rich::progress::Progress p7({}, false, 30.0, false, true);
+                p7.set_console(&i_console);
+                p7.set_get_time([clock5] { return *clock5; });
+                int t7 = p7.add_task("Reading", 100, 0, true, true, 300.0);
+                p7.start();
+                *clock5 = 310.0;
+                p7.advance(t7, 50, 310.0);
+                p7.stop();
+                i_out = i_oss.str();
+            }
+            {
+                std::ostringstream j_oss;
+                rich::ConsoleOptions j_opts{.width = 60, .height = 25,
+                                            .record = false,
+                                            .legacy_windows = false,
+                                            .no_color = true,
+                                            .force_terminal = true};
+                rich::Console j_console(j_oss, j_opts);
+                auto clock6 = std::make_shared<double>(300.0);
+                rich::progress::Progress p8({}, false, 30.0, false, false);
+                p8.set_console(&j_console);
+                p8.set_get_time([clock6] { return *clock6; });
+                int t8 = p8.add_task("Reading", 100, 0, true, true, 300.0);
+                p8.start();
+                *clock6 = 310.0;
+                p8.advance(t8, 50, 310.0);
+                p8.stop();
+                j_out = j_oss.str();
+            }
+            set_env("TERM", saved_term.c_str());
+        }
         // Python oracle: sink2 (recorded) + sink3 (raw, case d) +
-        // sink4 (raw, case e).
-        std::cout << p_console.export_text() << d_out << e_out;
+        // sink4 (raw, case e) + sink5 (raw, case g) + sink6 (raw, case h)
+        // + sink7 (raw, case i) + sink8 (raw, case j).
+        std::cout << p_console.export_text() << d_out << e_out << g_out
+                  << h_out << i_out << j_out;
         return 0;
     } else if (test_name == "render_hooks") {
         // Console render hooks — mirrors the Python oracle: push/pop stack,
@@ -2048,7 +2155,65 @@ int main(int argc, char* argv[]) {
         con.print("invisible");
         con.pop_render_hook();
         con.print("end");
-        std::cout << con.export_text();
+
+        // log() routes its row through the hook snapshot too (log_time/
+        // log_path off — deterministic, no caller frame).
+        rich::ConsoleOptions lopts{.width = 60, .record = true,
+                                   .legacy_windows = false, .no_color = true};
+        std::ostringstream log_oss;
+        rich::Console lcon(log_oss, lopts);
+        auto lo = [] {
+            rich::LogOptions o;
+            o.show_time = false;  // Python log_time=False
+            return o;
+        };
+        lcon.log({std::string_view("hooked log")}, lo());
+        lcon.push_render_hook(std::make_shared<PrefixHook>());
+        lcon.log({std::string_view("prefixed log")}, lo());
+        lcon.pop_render_hook();
+        lcon.push_render_hook(std::make_shared<DropHook>());
+        lcon.log({std::string_view("dropped log")}, lo());
+        lcon.pop_render_hook();
+        lcon.log({std::string_view("plain log")}, lo());
+        std::cout << con.export_text() << log_oss.str();
+        return 0;
+    } else if (test_name == "env_size") {
+        // COLUMNS/LINES env vars at construction (width/height = 0 = auto);
+        // non-numeric values ignored. A non-dumb TERM is required: on a dumb
+        // terminal Console.size short-circuits to 80x25 (Python).
+        std::ostringstream oss;
+        // std::string copies: the CRT environment buffers are reallocated by
+        // set_env, so raw getenv() pointers would dangle by restore time.
+        std::vector<std::pair<std::string, std::string>> saved;
+        for (const char* k : {"COLUMNS", "LINES", "TERM"}) {
+            if (const char* v = std::getenv(k)) saved.emplace_back(k, v);
+        }
+        set_env("TERM", "xterm-256color");
+        set_env("COLUMNS", "42");
+        set_env("LINES", "12");
+        {
+            rich::ConsoleOptions o{.width = 0, .record = true,
+                                   .legacy_windows = false, .no_color = true};
+            rich::Console c(oss, o);
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "w=%zu h=%zu\n", c.width(), c.height());
+            oss << buf;
+            c.rule("w42");
+        }
+        set_env("COLUMNS", "12x");  // non-numeric: ignored -> 80
+        set_env("LINES", "7");
+        {
+            rich::ConsoleOptions o{.width = 0, .height = 12, .record = true,
+                                   .legacy_windows = false, .no_color = true};
+            rich::Console c2(oss, o);
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "h=%zu\n", c2.height());
+            oss << buf;
+            c2.rule("w80");
+        }
+        for (const auto& [k, v] : saved) set_env(k.c_str(), v.c_str());
+        for (const char* k : {"COLUMNS", "LINES"}) unset_env(k);
+        std::cout << oss.str();
         return 0;
     } else if (test_name == "console_live") {
         // Console-managed live API — mirrors the Python oracle:

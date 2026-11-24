@@ -1346,7 +1346,73 @@ def generate_python_oracle(test_name: str) -> str:
             raise AssertionError("expected ValueError")
         except ValueError:
             pass
-        return sink2.getvalue() + sink3.getvalue() + sink4.getvalue()
+        # (g) transient progress on a non-dumb console: stop() erases the
+        # frame region and restores the cursor (LiveRender.restore_cursor:
+        # \r + ESC[1A ESC[2K per line) — control bytes are written because
+        # Console.control is gated by the dumb guard only, not is_terminal.
+        # (h) non-transient control on the same console shape: no restore
+        # control. TERM is switched in-process (restored after).
+        saved_term = os.environ.get("TERM")
+        os.environ["TERM"] = "xterm-256color"
+        try:
+            sink5 = io.StringIO()
+            c5 = Console(file=sink5, width=60, height=25, record=False,
+                         legacy_windows=False, no_color=True)
+            clock3 = [200.0]
+            prog5 = P(console=c5, auto_refresh=False,
+                      get_time=lambda: clock3[0],
+                      redirect_stdout=False, redirect_stderr=False,
+                      transient=True)
+            t5 = prog5.add_task("Reading", total=100)
+            prog5.start()
+            clock3[0] = 210.0
+            prog5.advance(t5, 50)
+            prog5.stop()
+            sink6 = io.StringIO()
+            c6 = Console(file=sink6, width=60, height=25, record=False,
+                         legacy_windows=False, no_color=True)
+            prog6 = P(console=c6, auto_refresh=False,
+                      get_time=lambda: clock3[0],
+                      redirect_stdout=False, redirect_stderr=False)
+            t6 = prog6.add_task("Reading", total=100)
+            prog6.start()
+            prog6.advance(t6, 50)
+            prog6.stop()
+            # (i)/(j) same shapes on a forced-terminal (interactive)
+            # console: start hides the cursor and renders the initial
+            # frame; stop re-renders in place via position_cursor, adds a
+            # blank line (console.line), re-shows the cursor, and (i)
+            # transient additionally restores the cursor.
+            sink7 = io.StringIO()
+            c7 = Console(file=sink7, width=60, height=25, record=False,
+                         legacy_windows=False, no_color=True,
+                         force_terminal=True)
+            clock4 = [300.0]
+            prog7 = P(console=c7, auto_refresh=False,
+                      get_time=lambda: clock4[0],
+                      redirect_stdout=False, redirect_stderr=False,
+                      transient=True)
+            t7 = prog7.add_task("Reading", total=100)
+            prog7.start()
+            clock4[0] = 310.0
+            prog7.advance(t7, 50)
+            prog7.stop()
+            sink8 = io.StringIO()
+            c8 = Console(file=sink8, width=60, height=25, record=False,
+                         legacy_windows=False, no_color=True,
+                         force_terminal=True)
+            prog8 = P(console=c8, auto_refresh=False,
+                      get_time=lambda: clock4[0],
+                      redirect_stdout=False, redirect_stderr=False)
+            t8 = prog8.add_task("Reading", total=100)
+            prog8.start()
+            prog8.advance(t8, 50)
+            prog8.stop()
+        finally:
+            os.environ["TERM"] = saved_term
+        return (sink2.getvalue() + sink3.getvalue() + sink4.getvalue()
+                + sink5.getvalue() + sink6.getvalue() + sink7.getvalue()
+                + sink8.getvalue())
     elif test_name == "render_hooks":
         # Console render hooks: push_render_hook/pop_render_hook stack;
         # every print passes its renderable list through the hooks in push
@@ -1387,7 +1453,51 @@ def generate_python_oracle(test_name: str) -> str:
         c.print("invisible")
         c.pop_render_hook()
         c.print("end")
+
+        # log() routes its row through the hook snapshot too: the prefix
+        # hook adds a line before the log row, the drop hook suppresses it
+        # entirely. log_time/log_path off (deterministic, no caller frame).
+        lc = Console(file=sink, width=60, record=True, legacy_windows=False,
+                     no_color=True, log_time=False, log_path=False)
+        lc.log("hooked log")
+        lc.push_render_hook(PrefixHook())
+        lc.log("prefixed log")
+        lc.pop_render_hook()
+        lc.push_render_hook(DropHook())
+        lc.log("dropped log")
+        lc.pop_render_hook()
+        lc.log("plain log")
         return sink.getvalue()
+    elif test_name == "env_size":
+        # COLUMNS/LINES env vars are read at console construction when
+        # width/height are not set (Python width=None / C++ width=0);
+        # non-numeric values are ignored (str.isdigit). A non-dumb TERM is
+        # required: on a dumb terminal Console.size short-circuits to 80x25.
+        import os
+
+        saved = {k: os.environ.get(k) for k in ("COLUMNS", "LINES", "TERM")}
+        out = io.StringIO()
+        try:
+            os.environ["TERM"] = "xterm-256color"
+            os.environ["COLUMNS"] = "42"
+            os.environ["LINES"] = "12"
+            c = Console(file=out, record=True, legacy_windows=False,
+                        no_color=True)
+            c.print(f"w={c.width} h={c.height}")
+            c.rule("w42")
+            os.environ["COLUMNS"] = "12x"  # non-numeric: ignored -> 80
+            os.environ["LINES"] = "7"
+            c2 = Console(file=out, height=12, record=True,
+                         legacy_windows=False, no_color=True)
+            c2.print(f"h={c2.height}")
+            c2.rule("w80")
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        return out.getvalue()
     elif test_name == "console_live":
         # Console-managed live API: set_window_title (terminal-gated),
         # set_alt_screen/is_alt_screen via the screen() context,
