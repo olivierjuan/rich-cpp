@@ -21,6 +21,7 @@ TEST_CASES = [
     "constrain_basic",
     "layout_row",
     "layout_column",
+    "layout_tree",
     "status_static",
     "live_static",
     "progress_tracker",

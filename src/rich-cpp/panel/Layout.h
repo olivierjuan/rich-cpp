@@ -1,7 +1,11 @@
 #pragma once
 #include <rich_core.h>
+#include <Repr.h>
+#include "Table.h"
+#include "Tree.h"
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -66,6 +70,8 @@ struct LayoutOptions {
     size_t size{0};        // 0 = flexible (ratio-based); >0 = fixed size
     size_t ratio{1};       // weight among flexible siblings
     size_t minimum_size{1};
+    bool visible{true};    // Python Layout(visible=...): invisible children
+                           // are excluded from rendering (still in tree())
 };
 
 // Exact port of rich._ratio.ratio_resolve.
@@ -154,6 +160,78 @@ public:
         content_ = std::move(renderable);
     }
 
+    // Python Layout.__rich_repr__ as rendered by rich.pretty: key=value
+    // pairs in repr order (name, size, minimum_size, ratio), omitting values
+    // equal to the defaults (name None, size None, minimum_size 1, ratio 1);
+    // strings are repr'd with Python single-quote rules.
+    std::string repr_string() const {
+        std::string s = "Layout(";
+        bool first = true;
+        auto kv = [&s, &first](std::string_view k, std::string v) {
+            if (!first) s += ", ";
+            first = false;
+            s += k;
+            s += "=";
+            s += std::move(v);
+        };
+        if (!options_.name.empty()) kv("name", repr::py_repr_string(options_.name));
+        if (options_.size > 0) kv("size", std::to_string(options_.size));
+        if (options_.minimum_size != 1) kv("minimum_size", std::to_string(options_.minimum_size));
+        if (options_.ratio != 1) kv("ratio", std::to_string(options_.ratio));
+        s += ")";
+        return s;
+    }
+
+    // Python Layout.tree property: a Tree renderable of the layout
+    // hierarchy. Each node label is a Table.grid(padding=(0,1,0,0)) single
+    // row: the splitter icon (row "⬌" / column "⬍" carrying the
+    // layout.tree.row/column theme style) and the repr — dim-styled when the
+    // layout is invisible (Python Styled(Pretty(layout), "dim")).
+    // Python's Tree(highlight=True) is a no-op here (console highlighter not
+    // ported); tree() recurses over ALL children (Python _children), not
+    // just the visible ones.
+    rich::AnyRenderable tree() const {
+        namespace tb = rich::table;
+        auto summary = [](const Layout& l) {
+            tb::TableOptions topt;
+            topt.has_box = false;
+            topt.show_header = false;
+            topt.show_edge = false;
+            topt.expand = false;
+            topt.collapse_padding = true;
+            topt.pad_edge = false;
+            topt.padding_top = 0;
+            topt.padding_right = 1;
+            topt.padding_bottom = 0;
+            topt.padding_left = 0;
+            tb::Table t(topt);
+            t.add_column(tb::ColumnOptions{});
+            t.add_column(tb::ColumnOptions{});
+            // ⬌ U+2B0C (row) / ⬍ U+2B0D (column) with the splitter's theme style.
+            std::string icon = l.is_row_ ? std::string("[layout.tree.row]\xe2\xac\x8c")
+                                         : std::string("[layout.tree.column]\xe2\xac\x8d");
+            std::string r = l.repr_string();
+            if (!l.options_.visible)
+                r = "[dim]" + rich::markup_escape(r) + "[/]";
+            t.add_row({icon, r});
+            return rich::AnyRenderable(std::move(t));
+        };
+        auto guide = [](const Layout& l) {
+            return std::string("layout.tree.") + (l.is_row_ ? "row" : "column");
+        };
+        rich::tree::Tree root(
+            summary(*this), rich::tree::Tree::Options{.guide_style = guide(*this)});
+        std::function<void(rich::tree::Tree&, const Layout&)> recurse =
+            [&](rich::tree::Tree& parent, const Layout& l) {
+                for (const auto& child : l.children_)
+                    recurse(parent.add(summary(child),
+                                       rich::tree::Tree::Options{.guide_style = guide(child)}),
+                            child);
+            };
+        recurse(root, *this);
+        return rich::AnyRenderable(root);
+    }
+
     // Named lookup (Python layout["name"]) — throws std::out_of_range if missing
     Layout& get(const std::string& name) const {
         if (options_.name == name) return const_cast<Layout&>(*this);
@@ -216,12 +294,20 @@ public:
                 for (const auto& seg : line) vis += detail::utf8_width(seg.text);
                 if (vis < entry.w) line.push_back({std::string(entry.w - vis, ' '), {}});
             }
+            // Python Console.render_lines pads the line COUNT up to
+            // options.height with full-width space lines, so a region is
+            // always fully covered (even when the renderable is short).
+            while (lines.size() < entry.h)
+                lines.push_back({{std::string(entry.w, ' '), {}}});
             leaf_lines[e] = std::move(lines);
         }
 
         // Assemble rows into a cell grid so each leaf is placed at its
         // actual (x, y) position. Rows are NOT padded to console width.
-        struct Cell { char32_t ch{0}; rich::Style style; };
+        // `written` mirrors Python: a region whose renderable produces fewer
+        // lines than its height leaves the extra rows uncontributed (the
+        // row is emitted with only the segments that exist — no gap fill).
+        struct Cell { char32_t ch{0}; rich::Style style; bool written{false}; };
         std::vector<std::vector<Cell>> grid(height, std::vector<Cell>(width));
         for (size_t e = 0; e < entries.size(); ++e) {
             const auto& entry = entries[e];
@@ -240,7 +326,7 @@ public:
                         else if ((c & 0xF8) == 0xF0) { ch = (c & 0x07) << 18 | (seg.text[si+1] & 0x3F) << 12 | (seg.text[si+2] & 0x3F) << 6 | (seg.text[si+3] & 0x3F); adv = 4; }
                         else { si++; continue; }
                         if (col < width && entry.y + i < height)
-                            grid[entry.y + i][col] = {ch, seg.style};
+                            grid[entry.y + i][col] = {ch, seg.style, true};
                         col += 1; // one cell per codepoint (simplified width model)
                         si += adv;
                     }
@@ -248,7 +334,9 @@ public:
             }
         }
 
-        // Emit rows, merging consecutive cells with the same style.
+        // Emit rows, merging consecutive written cells with the same style.
+        // Unwritten cells are skipped (Python appends only existing
+        // segments; a fully empty row yields a bare newline).
         std::vector<rich::Segment> out;
         for (size_t r = 0; r < height; ++r) {
             std::string text;
@@ -256,6 +344,7 @@ public:
             bool have_style = false;
             for (size_t c = 0; c < width; ++c) {
                 const auto& cell = grid[r][c];
+                if (!cell.written) continue;
                 char buf[5];
                 size_t n = detail::encode_utf8(cell.ch, buf);
                 if (!have_style || cell.style != cur_style) {
@@ -300,34 +389,41 @@ private:
     // Each entry stores a direct pointer to its Layout node.
     static void collect(const Layout& l, size_t x, size_t y, size_t w, size_t h,
                         std::vector<Entry>& entries) {
-        if (l.children_.empty()) {
+        // Python _make_region_map divides over `layout.children` (the
+        // visible-only property). A layout whose children are all invisible
+        // becomes a leaf (its own content renders the whole region).
+        std::vector<const Layout*> vis;
+        vis.reserve(l.children_.size());
+        for (const auto& c : l.children_)
+            if (c.options_.visible) vis.push_back(&c);
+        if (vis.empty()) {
             entries.push_back({&l, x, y, w, h});
             return;
         }
-        std::vector<Region> regions(l.children_.size());
+        std::vector<Region> regions(vis.size());
         if (l.is_row_) {
             std::vector<const LayoutOptions*> opts;
-            opts.reserve(l.children_.size());
-            for (const auto& c : l.children_) opts.push_back(&c.options_);
+            opts.reserve(vis.size());
+            for (const auto* c : vis) opts.push_back(&c->options_);
             auto widths = ratio_resolve(w, opts);
             size_t offset = 0;
-            for (size_t i = 0; i < l.children_.size(); ++i) {
+            for (size_t i = 0; i < vis.size(); ++i) {
                 regions[i] = {x + offset, y, widths[i], h};
                 offset += widths[i];
             }
         } else {
             std::vector<const LayoutOptions*> opts;
-            opts.reserve(l.children_.size());
-            for (const auto& c : l.children_) opts.push_back(&c.options_);
+            opts.reserve(vis.size());
+            for (const auto* c : vis) opts.push_back(&c->options_);
             auto heights = ratio_resolve(h, opts);
             size_t offset = 0;
-            for (size_t i = 0; i < l.children_.size(); ++i) {
+            for (size_t i = 0; i < vis.size(); ++i) {
                 regions[i] = {x, y + offset, w, heights[i]};
                 offset += heights[i];
             }
         }
-        for (size_t i = 0; i < l.children_.size(); ++i)
-            collect(l.children_[i], regions[i].x, regions[i].y, regions[i].w, regions[i].h, entries);
+        for (size_t i = 0; i < vis.size(); ++i)
+            collect(*vis[i], regions[i].x, regions[i].y, regions[i].w, regions[i].h, entries);
         entries.push_back({&l, x, y, w, h});
     }
 

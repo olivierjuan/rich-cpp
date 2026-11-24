@@ -1037,6 +1037,40 @@ def generate_python_oracle(test_name: str) -> str:
         t.add_row("the quick brown fox jumps", "over the lazy dog here")
         c.print(t)
         return out + c.export_text()
+    elif test_name == "layout_tree":
+        # Layout.tree() (hierarchy as a Tree of grid-table summary labels),
+        # named region lookup (layout[name]) + update(), and invisible
+        # children (excluded from rendering, present in tree()).
+        c_t = Console(file=sink, width=60, height=25, record=True,
+                      legacy_windows=False)
+        layout = Layout()
+        layout.split_column(
+            Layout(name="header", size=3),
+            Layout(ratio=1, name="main"),
+            Layout(size=10, name="footer"),
+        )
+        layout["main"].split_row(Layout(name="side"), Layout(name="body", ratio=2))
+        layout["body"].split_row(Layout(name="content", ratio=2), Layout(name="s2"))
+        layout["s2"].split_column(
+            Layout(name="top"), Layout(name="middle"), Layout(name="bottom")
+        )
+        c_t.print(layout.tree)
+        layout2 = Layout()
+        layout2.split_column(
+            Layout("AAA", name="top", size=2),
+            Layout("BBB", name="bottom", size=2),
+        )
+        c_t.print(layout2)
+        layout2["bottom"].update("UPDATED-CONTENT")
+        c_t.print(layout2)
+        layout3 = Layout()
+        layout3.split_row(
+            Layout("V", name="vis"),
+            Layout(name="hidden", visible=False),
+        )
+        c_t.print(layout3.tree)
+        c_t.print(layout3)
+        return c_t.export_text()
     elif test_name == "panel_extras":
         # subtitle / style / border_style / expand / fit / height — raw SGR
         # (styles are byte-visible; geometry covers expand/fit/height).

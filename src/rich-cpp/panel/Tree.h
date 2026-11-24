@@ -29,6 +29,13 @@ public:
     };
 
     explicit Tree(std::string label, Options opts = {})
+        : label_(rich::StyledText{std::move(label)}), opts_(std::move(opts)) {
+        if (!opts_.style) opts_.style = std::string("tree");
+        if (!opts_.guide_style) opts_.guide_style = std::string("tree.line");
+    }
+    // Python Tree(label: RenderableType) — any renderable label
+    // (e.g. Layout.tree()'s summary grid tables).
+    Tree(rich::AnyRenderable label, Options opts)
         : label_(std::move(label)), opts_(std::move(opts)) {
         if (!opts_.style) opts_.style = std::string("tree");
         if (!opts_.guide_style) opts_.guide_style = std::string("tree.line");
@@ -36,6 +43,13 @@ public:
 
     // Python add(): style/guide_style inherit from the parent unless given.
     Tree& add(std::string label, Options opts = {}) {
+        if (!opts.style) opts.style = opts_.style;
+        if (!opts.guide_style) opts.guide_style = opts_.guide_style;
+        auto node = std::make_shared<Tree>(std::move(label), std::move(opts));
+        children_.push_back(std::move(node));
+        return *children_.back();
+    }
+    Tree& add(rich::AnyRenderable label, Options opts = {}) {
         if (!opts.style) opts.style = opts_.style;
         if (!opts.guide_style) opts.guide_style = opts_.guide_style;
         auto node = std::make_shared<Tree>(std::move(label), std::move(opts));
@@ -133,8 +147,7 @@ public:
             rich::Options lopt{.show_border = false,
                                .width = (opt.width > prefix_w) ? opt.width - prefix_w : 0,
                                .height = 0};
-            auto lines = con.render_lines({rich::AnyRenderable(rich::StyledText{node->label_})}, lopt,
-                                          &node_style, false);
+            auto lines = con.render_lines({node->label_}, lopt, &node_style, false);
 
             if (!(node == this && opts_.hide_root)) {
                 bool first = true;
@@ -181,7 +194,7 @@ public:
         while (!stack.empty()) {
             M m = stack.back();
             stack.pop_back();
-            auto lm = measure_item(rich::StyledText{m.n->label_}, con, opt);
+            auto lm = m.n->label_.measure(con, opt);
             minimum = std::max(minimum, lm.first + m.level * 4);
             maximum = std::max(maximum, lm.second + m.level * 4);
             if (m.n->opts_.expanded)
@@ -191,7 +204,7 @@ public:
     }
 
 private:
-    std::string label_;
+    rich::AnyRenderable label_;
     Options opts_;
     std::vector<std::shared_ptr<Tree>> children_;
 };

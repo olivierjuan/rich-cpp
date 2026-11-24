@@ -1522,6 +1522,62 @@ int main(int argc, char* argv[]) {
         }
         std::cout << out;
         return 0;
+    } else if (test_name == "layout_tree") {
+        // Layout.tree() (hierarchy as a Tree of grid-table summary labels),
+        // named region lookup (get) + update(), and invisible children
+        // (excluded from rendering, present in tree()).
+        rich::ConsoleOptions t_opts{.width = 60, .height = 25, .record = true,
+                                    .legacy_windows = false};
+        std::ostringstream t_oss;
+        rich::Console t_console(t_oss, t_opts);
+        using rich::layout::Layout;
+        using rich::layout::LayoutOptions;
+        auto text = [](const char* s) {
+            return rich::AnyRenderable(rich::Text{std::string(s)});
+        };
+        {
+            Layout root;
+            std::vector<Layout> col;
+            col.push_back(Layout(LayoutOptions{.name = "header", .size = 3}));
+            col.push_back(Layout(LayoutOptions{.name = "main"}));
+            col.push_back(Layout(LayoutOptions{.name = "footer", .size = 10}));
+            root.split_column(std::move(col));
+            std::vector<Layout> row;
+            row.push_back(Layout(LayoutOptions{.name = "side"}));
+            row.push_back(Layout(LayoutOptions{.name = "body", .ratio = 2}));
+            root.get("main").split_row(std::move(row));
+            std::vector<Layout> b;
+            b.push_back(Layout(LayoutOptions{.name = "content", .ratio = 2}));
+            b.push_back(Layout(LayoutOptions{.name = "s2"}));
+            root.get("body").split_row(std::move(b));
+            std::vector<Layout> s;
+            s.push_back(Layout(LayoutOptions{.name = "top"}));
+            s.push_back(Layout(LayoutOptions{.name = "middle"}));
+            s.push_back(Layout(LayoutOptions{.name = "bottom"}));
+            root.get("s2").split_column(std::move(s));
+            t_console.print(rich::AnyRenderable(root.tree()));
+        }
+        {
+            Layout root;
+            std::vector<Layout> col;
+            col.push_back(Layout(text("AAA"), LayoutOptions{.name = "top", .size = 2}));
+            col.push_back(Layout(text("BBB"), LayoutOptions{.name = "bottom", .size = 2}));
+            root.split_column(std::move(col));
+            t_console.print(rich::AnyRenderable(root));
+            root.get("bottom").update(text("UPDATED-CONTENT"));
+            t_console.print(rich::AnyRenderable(root));
+        }
+        {
+            Layout root;
+            std::vector<Layout> row;
+            row.push_back(Layout(text("V"), LayoutOptions{.name = "vis"}));
+            row.push_back(Layout(LayoutOptions{.name = "hidden", .visible = false}));
+            root.split_row(std::move(row));
+            t_console.print(rich::AnyRenderable(root.tree()));
+            t_console.print(rich::AnyRenderable(root));
+        }
+        std::cout << t_console.export_text();
+        return 0;
     } else if (test_name == "panel_extras") {
         // subtitle / style / border_style / expand / fit / height — raw SGR
         // (styles are byte-visible; geometry covers expand/fit/height).
