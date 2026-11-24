@@ -860,6 +860,21 @@ bool Console::is_terminal() const {
     return false;
 }
 
+bool Console::is_interactive() const {
+    // Python: is_terminal and not is_dumb_terminal and file.isatty().
+    // force_terminal alone does not count (a forced-terminal file console
+    // is terminal-ish but not interactive).
+    if (!is_terminal() || is_dumb_terminal()) return false;
+    if (&os_ != &std::cout && &os_ != &std::cerr) return false;
+#ifdef _WIN32
+    int fd = (&os_ == &std::cout) ? _fileno(stdout) : _fileno(stderr);
+    return _isatty(fd) != 0;
+#else
+    int fd = (&os_ == &std::cout) ? fileno(stdout) : fileno(stderr);
+    return isatty(fd) != 0;
+#endif
+}
+
 std::optional<ColorSystem> Console::active_color_system() const {
     if (options_.color_system.has_value()) return options_.color_system;
     // Python _detect_color_system.

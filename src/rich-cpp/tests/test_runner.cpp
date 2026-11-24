@@ -24,6 +24,7 @@
 #include <Filesize.h>
 #include <highlight/Syntax.h>
 #include <markdown/Markdown.h>
+#include <cassert>
 #include <iostream>
 #include <sstream>
 #include <cstdio>
@@ -1884,6 +1885,120 @@ int main(int argc, char* argv[]) {
             render_prog(p, 30.0);
         }
         std::cout << t_oss.str();
+        return 0;
+    } else if (test_name == "progress_open") {
+        // Progress.open() / wrap_file() / refresh() — mirrors the Python
+        // oracle: file tracking + live-display session semantics on record
+        // consoles (final frame at stop(); +1 newline when force_terminal;
+        // none when disabled; invalid_argument without total).
+        std::ostringstream p_oss;
+        rich::ConsoleOptions p_opts{.width = 60, .height = 25, .record = true,
+                                    .legacy_windows = false};
+        rich::Console p_console(p_oss, p_opts);
+        auto clock = std::make_shared<double>(0.0);
+        auto get_time = [clock] { return *clock; };
+        rich::progress::Progress prog;
+        prog.set_console(&p_console);
+        prog.set_get_time(get_time);
+        std::string d5;
+        for (int i = 0; i < 5; ++i) d5 += "hello world\nsecond line\n";
+        // (a) method wrap_file: full read, then render the task table.
+        {
+            auto ss = std::make_shared<std::istringstream>(d5);
+            auto buf = std::shared_ptr<std::streambuf>(ss, ss->rdbuf());
+            auto reader = prog.wrap_file(buf, static_cast<double>(d5.size()));
+            auto chunk = reader.read();
+            assert(chunk == d5);
+            p_console.print(rich::AnyRenderable(prog));
+        }
+        // (b) method open (rb): total from the file size, partial read + seek.
+        {
+            const std::filesystem::path tmp =
+                std::filesystem::temp_directory_path() / "richcpp_prog_oracle.txt";
+            {
+                std::ofstream of(tmp, std::ios::binary);
+                of << d5;
+            }
+            auto r2 = prog.open(tmp.string(), "rb");
+            auto half = r2.read(60);
+            assert(half == d5.substr(0, 60));
+            r2.seek(12);
+            *clock = 1.0;
+            p_console.print(rich::AnyRenderable(prog));
+            r2.close();
+            std::filesystem::remove(tmp);
+        }
+        // (c) module-level wrap_file context manager (DownloadColumn);
+        // the final frame renders at context exit.
+        {
+            auto ss = std::make_shared<std::istringstream>(d5);
+            auto buf = std::shared_ptr<std::streambuf>(ss, ss->rdbuf());
+            auto ctx = rich::progress::wrap_file(
+                buf, static_cast<double>(d5.size()), &p_console, "Reading...",
+                false, get_time);
+            auto line = ctx.reader().readline();
+            assert(line == "hello world\n");
+            auto rest = ctx.reader().read();
+            assert(rest == d5.substr(12));
+        }
+        // (d) live-display session on a forced-terminal record console:
+        // start/refresh emit nothing; stop renders the final frame plus a
+        // trailing newline (console.line()). The oracle returns the raw
+        // stream contents (Python sink3.getvalue()), appended after the
+        // recorded text of the shared console.
+        std::string d_out;
+        {
+            std::ostringstream f_oss;
+            rich::ConsoleOptions f_opts{.width = 60, .height = 25,
+                                        .record = true, .legacy_windows = false,
+                                        .force_terminal = true,
+                                        .no_color = true};
+            rich::Console f_console(f_oss, f_opts);
+            auto clock2 = std::make_shared<double>(100.0);
+            rich::progress::Progress p2;
+            p2.set_console(&f_console);
+            p2.set_get_time([clock2] { return *clock2; });
+            int t = p2.add_task("Reading", 100, 0, true, true, 100.0);
+            p2.start();
+            *clock2 = 105.0;
+            p2.advance(t, 40, 105.0);
+            p2.refresh();
+            *clock2 = 110.0;
+            p2.advance(t, 60, 110.0);
+            p2.refresh();
+            p2.stop();
+            d_out = f_oss.str();
+        }
+        // (e) disabled progress: no output at all.
+        std::string e_out;
+        {
+            std::ostringstream d_oss;
+            rich::ConsoleOptions d_opts{.width = 60, .height = 25,
+                                        .record = true, .legacy_windows = false};
+            rich::Console d_console(d_oss, d_opts);
+            rich::progress::Progress p3({}, false, 30.0, true);
+            p3.set_console(&d_console);
+            p3.start();
+            p3.stop();
+            e_out = d_oss.str();
+            assert(e_out.empty());
+        }
+        // (f) wrap_file without a total throws.
+        {
+            bool threw = false;
+            try {
+                auto ss = std::make_shared<std::istringstream>(d5);
+                auto buf = std::shared_ptr<std::streambuf>(ss, ss->rdbuf());
+                auto r = prog.wrap_file(buf);
+                (void)r;
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            assert(threw);
+        }
+        // Python oracle: sink2 (recorded) + sink3 (raw, case d) +
+        // sink4 (raw, case e).
+        std::cout << p_console.export_text() << d_out << e_out;
         return 0;
     } else if (test_name == "spinner_registry") {
         // Spinner registry: frame selection math, ctor speed, attached text,

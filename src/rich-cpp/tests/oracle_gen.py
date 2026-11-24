@@ -1278,6 +1278,75 @@ def generate_python_oracle(test_name: str) -> str:
             prog.advance(t2, 8)
 
         return pc.export_text()
+    elif test_name == "progress_open":
+        # Progress.open() / wrap_file() / refresh(): file tracking (task
+        # advance on read, seek -> completed, module-level context managers
+        # with DownloadColumn) + live-display session semantics on a record
+        # console (no output until stop(), then the final frame; +1 newline
+        # when force_terminal; none when disabled; ValueError without total).
+        import os
+        import tempfile
+        from rich.progress import Progress as P, wrap_file as mwrap
+        sink2 = io.StringIO()
+        c = Console(file=sink2, width=60, record=True, legacy_windows=False)
+        clock = [0.0]
+        prog = P(console=c, auto_refresh=False, get_time=lambda: clock[0])
+        data = b"hello world\nsecond line\n" * 5  # 120 bytes
+        # (a) method wrap_file: full read, then render the task table.
+        f = io.BytesIO(data)
+        reader = prog.wrap_file(f, total=len(data))
+        assert reader.read() == data
+        c.print(prog)
+        # (b) method open (rb): total from stat, partial read + seek.
+        tmp = os.path.join(tempfile.gettempdir(), "richcpp_prog_oracle.txt")
+        with open(tmp, "wb") as fh:
+            fh.write(data)
+        r2 = prog.open(tmp, mode="rb")
+        assert r2.read(60) == data[:60]
+        r2.seek(12)
+        clock[0] = 1.0
+        c.print(prog)
+        r2.close()
+        os.unlink(tmp)
+        # (c) module-level wrap_file context manager (DownloadColumn);
+        # the final frame renders at context exit.
+        f3 = io.BytesIO(data)
+        with mwrap(f3, total=len(data), console=c, auto_refresh=False,
+                   get_time=lambda: clock[0]) as r3:
+            assert r3.readline() == b"hello world\n"
+            assert r3.read() == data[12:]
+        # (d) live-display session on a forced-terminal record console:
+        # start/refresh emit nothing; stop renders the final frame plus a
+        # trailing newline (console.line()).
+        sink3 = io.StringIO()
+        c3 = Console(file=sink3, width=60, height=25, record=True,
+                     legacy_windows=False, force_terminal=True, no_color=True)
+        clock2 = [100.0]
+        prog2 = P(console=c3, auto_refresh=False, get_time=lambda: clock2[0],
+                  redirect_stdout=False, redirect_stderr=False)
+        t = prog2.add_task("Reading", total=100)
+        prog2.start()
+        clock2[0] = 105.0
+        prog2.advance(t, 40)
+        prog2.refresh()
+        clock2[0] = 110.0
+        prog2.advance(t, 60)
+        prog2.refresh()
+        prog2.stop()
+        # (e) disabled progress: no output at all.
+        sink4 = io.StringIO()
+        c4 = Console(file=sink4, width=60, record=True, legacy_windows=False)
+        prog3 = P(console=c4, auto_refresh=False, get_time=lambda: clock2[0],
+                  redirect_stdout=False, redirect_stderr=False, disable=True)
+        prog3.start()
+        prog3.stop()
+        # (f) wrap_file without a total (and no task total) raises ValueError.
+        try:
+            prog.wrap_file(io.BytesIO(data))
+            raise AssertionError("expected ValueError")
+        except ValueError:
+            pass
+        return sink2.getvalue() + sink3.getvalue() + sink4.getvalue()
     elif test_name == "spinner_registry":
         # Spinner registry: frame selection math (start_time fix on first
         # render -> frame 0; second render at a known delta), ctor speed,

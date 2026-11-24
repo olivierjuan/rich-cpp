@@ -378,6 +378,11 @@ public:
     // Python Console.is_dumb_terminal: exactly TERM == "dumb" (no TERM ->
     // false). Control codes (alt screen, cursor) are suppressed on dumb.
     bool is_dumb_terminal() const;
+    // Python Console.is_interactive: is_terminal AND not dumb AND the
+    // underlying stream is a real TTY (file/record consoles and
+    // force_terminal alone do NOT count — Live re-renders in place only
+    // while interactive).
+    bool is_interactive() const;
     // Python Console._color_system: explicit option wins; auto-detect is
     // nullopt for non-TTY/dumb terminals (=> render plain, no SGR, no links)
     // and a platform default (truecolor) on a TTY.

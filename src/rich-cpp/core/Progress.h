@@ -34,9 +34,13 @@
 #include <cstdio>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -824,6 +828,8 @@ public:
 
 // ── rich.progress.Progress ───────────────────────────────────────────────────
 
+class ProgressReader; // _Reader (defined after Progress)
+
 class Progress {
 public:
     // A cell source: a ProgressColumn or a raw task-format string (Python
@@ -844,9 +850,11 @@ public:
         std::optional<bool> visible;
     };
 
+    // Python Progress(columns, expand, speed_estimate_period, disable).
     explicit Progress(std::vector<AnyColumn> columns = {}, bool expand = false,
-                      double speed_estimate_period = 30.0)
-        : expand_(expand), speed_estimate_period_(speed_estimate_period) {
+                      double speed_estimate_period = 30.0, bool disable = false)
+        : expand_(expand), speed_estimate_period_(speed_estimate_period),
+          disable_(disable) {
         if (columns.empty()) columns_ = get_default_columns();
         else columns_ = std::move(columns);
     }
@@ -934,6 +942,80 @@ public:
         tasks_.erase(tasks_.begin() + static_cast<long>(id));
     }
 
+    // ── live display (Python Progress.start / refresh / stop) ───────────────
+    // The progress display is driven through a bound console (Python
+    // Progress(console=...)). On non-interactive (file/record) consoles a
+    // session emits exactly one frame — at stop() — because Python's Live
+    // only re-renders in place while the console is interactive (TTY);
+    // refresh() is a no-op on file consoles (verified against Python).
+
+    // Python Progress(console=...): non-owning; the console must outlive
+    // the Progress.
+    void set_console(rich::Console* con) { console_ = con; }
+    // Python get_time injection (default: frozen at 0.0, like the `now`
+    // parameter elsewhere in this header).
+    void set_get_time(std::function<double()> get_time) {
+        get_time_ = std::move(get_time);
+    }
+    double now() const { return get_time_ ? get_time_() : 0.0; }
+
+    // Python start(): live.start(refresh=auto_refresh). A disabled progress
+    // never starts.
+    void start() {
+        if (disable_) return;
+        started_ = true;
+    }
+
+    // Python refresh(): re-render when enabled and started. In-place
+    // re-rendering needs an INTERACTIVE terminal (Python's live hook acts
+    // only when console.is_interactive); on file/record consoles — including
+    // force_terminal — nothing is emitted. Approximation on real TTYs: a
+    // plain re-render without the cursor repositioning Python's LiveRender
+    // hook applies.
+    void refresh() {
+        if (disable_ || !started_ || !console_) return;
+        if (console_->is_interactive()) emit_frame();
+    }
+
+    // Python stop(): render the final frame to the bound console, then one
+    // extra newline on a terminal (Python console.line()). A disabled or
+    // never-started progress renders nothing.
+    void stop() {
+        if (disable_ || !started_) {
+            started_ = false;
+            return;
+        }
+        started_ = false;
+        if (console_) {
+            emit_frame();
+            if (console_->is_terminal()) console_->print("");
+        }
+    }
+
+    // ── file tracking (Python Progress.open / Progress.wrap_file) ──────────
+
+    // Python Progress.wrap_file: track reads on an existing binary stream.
+    // total is required unless task_id names a task that already carries a
+    // total; otherwise throws std::invalid_argument (Python ValueError).
+    // The caller's stream is BORROWED (close_handle=False semantics):
+    // closing the reader never destroys it. Defined after ProgressReader.
+    ProgressReader wrap_file(std::shared_ptr<std::streambuf> file,
+                             std::optional<double> total = std::nullopt,
+                             std::optional<TaskId> task_id = std::nullopt,
+                             std::string description = "Reading...");
+
+    // Python Progress.open: open `path` read-only; mode must normalize to
+    // "rb", "rt" or "r" (Python: sorted characters); total defaults to the
+    // file size; the returned reader OWNS the stream (close_handle=True).
+    // Divergence: text modes ("r"/"rt") return the same binary reader
+    // (bytes are UTF-8 pass-through; Python wraps in TextIOWrapper);
+    // buffering/encoding/errors/newline are not ported. Defined after
+    // ProgressReader.
+    ProgressReader open(const std::string& path, std::string mode = "r",
+                        std::optional<double> total = std::nullopt,
+                        std::optional<TaskId> task_id = std::nullopt,
+                        std::string description = "Reading...");
+
     // Python get_renderable: Group(make_tasks_table(tasks)) — the table is
     // the only renderable, so the group is transparent.
     std::vector<rich::Segment> render(const rich::Console& con, const rich::Options& opt,
@@ -966,20 +1048,342 @@ public:
     }
 
 private:
+    // One frame of the current task table to the bound console (Python
+    // LiveRender path: render at console width, no line padding, trailing
+    // newline from the surrounding print).
+    void emit_frame() const;
+
     std::vector<AnyColumn> columns_;
     std::vector<Task> tasks_;
     TaskId next_id_{0};
     bool expand_;
     double speed_estimate_period_;
+    bool disable_{false};
+    rich::Console* console_{nullptr};
+    bool started_{false};
+    std::function<double()> get_time_{[] { return 0.0; }};
 };
 
 inline std::vector<rich::Segment> render_item(const Progress& p, const rich::Console& c,
                                               const rich::Options& o) {
-    return p.render(c, o);
+    // Python renders task state via get_time(); use the injected clock.
+    return p.render(c, o, p.now());
 }
 inline std::pair<size_t, size_t> measure_item(const Progress& p, const rich::Console& c,
                                               const rich::Options& o) {
     return p.measure(c, o);
+}
+
+// ── Progress frame (Python LiveRender render path) ───────────────────────────
+
+struct ProgressFrame {
+    const Progress* progress;
+};
+inline std::vector<rich::Segment> render_item(const ProgressFrame& f,
+                                              const rich::Console& c,
+                                              const rich::Options& o) {
+    return f.progress->render(c, o, f.progress->now());
+}
+inline std::pair<size_t, size_t> measure_item(const ProgressFrame& f,
+                                              const rich::Console& c,
+                                              const rich::Options& o) {
+    return f.progress->measure(c, o);
+}
+inline void Progress::emit_frame() const {
+    console_->print(rich::AnyRenderable(ProgressFrame{this}));
+}
+
+// ── rich.progress._Reader ────────────────────────────────────────────────────
+
+// A binary reader that advances a Progress task on every read (Python
+// _Reader). `own` mirrors close_handle: Progress::open owns the stream
+// (destroyed on close); Progress::wrap_file borrows the caller's stream
+// (never destroyed). read/readline/seek advance the task with the
+// Progress's injected clock.
+class ProgressReader {
+public:
+    ProgressReader(std::shared_ptr<std::streambuf> buf, Progress* progress,
+                   TaskId task, bool own)
+        : buf_(std::move(buf)), progress_(progress), task_(task), own_(own) {}
+    ~ProgressReader() { close(); }
+
+    ProgressReader(const ProgressReader&) = delete;
+    ProgressReader& operator=(const ProgressReader&) = delete;
+    ProgressReader(ProgressReader&& o) noexcept
+        : buf_(std::move(o.buf_)), progress_(o.progress_), task_(o.task_),
+          own_(o.own_), closed_(o.closed_) {
+        o.own_ = false;
+        o.closed_ = true;
+    }
+    ProgressReader& operator=(ProgressReader&& o) noexcept {
+        if (this != &o) {
+            close();
+            buf_ = std::move(o.buf_);
+            progress_ = o.progress_;
+            task_ = o.task_;
+            own_ = o.own_;
+            closed_ = o.closed_;
+            o.own_ = false;
+            o.closed_ = true;
+        }
+        return *this;
+    }
+
+    // Python read(size=-1): up to `n` bytes (-1 = all), then advance.
+    std::string read(std::streamsize n = -1) {
+        std::string out;
+        if (closed_ || !buf_) return out;
+        for (;;) {
+            const std::streamsize want =
+                (n < 0) ? static_cast<std::streamsize>(kChunk) : (n >= 0
+                                                                       ? static_cast<std::streamsize>(
+                                                                             std::min(
+                                                                                 static_cast<std::size_t>(kChunk),
+                                                                                 static_cast<std::size_t>(
+                                                                                     n - static_cast<std::streamsize>(
+                                                                                         out.size()))))
+                                                                       : 0);
+            if (want <= 0) break;
+            char chunk[kChunk];
+            const auto r = buf_->sgetn(chunk, want);
+            if (r <= 0) break;
+            out.append(chunk, static_cast<std::size_t>(r));
+        }
+        if (!out.empty())
+            progress_->advance(task_, static_cast<double>(out.size()),
+                               progress_->now());
+        return out;
+    }
+
+    // Python readline(): one line including its trailing '\n' ("" at EOF).
+    std::string readline() {
+        std::string line;
+        if (closed_ || !buf_) return line;
+        for (;;) {
+            const int ch = buf_->sbumpc();
+            if (ch == std::char_traits<char>::eof()) break;
+            line.push_back(static_cast<char>(ch));
+            if (ch == '\n') break;
+        }
+        if (!line.empty())
+            progress_->advance(task_, static_cast<double>(line.size()),
+                               progress_->now());
+        return line;
+    }
+
+    // Python readlines(): all remaining lines, one advance for the total.
+    std::vector<std::string> readlines() {
+        std::vector<std::string> lines;
+        if (closed_ || !buf_) return lines;
+        size_t total = 0;
+        for (;;) {
+            std::string line;
+            for (;;) {
+                const int ch = buf_->sbumpc();
+                if (ch == std::char_traits<char>::eof()) break;
+                line.push_back(static_cast<char>(ch));
+                if (ch == '\n') break;
+            }
+            if (line.empty()) break;
+            total += line.size();
+            lines.push_back(std::move(line));
+        }
+        if (total > 0)
+            progress_->advance(task_, static_cast<double>(total),
+                               progress_->now());
+        return lines;
+    }
+
+    // Python seek: seek the handle, then update the task to completed=pos.
+    long long seek(long long offset, std::ios::seekdir whence = std::ios::beg) {
+        if (closed_ || !buf_) throw std::runtime_error("seek on closed reader");
+        const auto pos = buf_->pubseekoff(offset, whence, std::ios::in);
+        if (pos < 0) throw std::runtime_error("seek failed");
+        Progress::Update u;
+        u.completed = static_cast<double>(pos);
+        progress_->update(task_, u, progress_->now());
+        return static_cast<long long>(pos);
+    }
+
+    long long tell() const {
+        if (closed_ || !buf_) return 0;
+        return static_cast<long long>(
+            buf_->pubseekoff(0, std::ios::cur, std::ios::in));
+    }
+
+    bool closed() const { return closed_; }
+    // Python close(): mark closed; destroy the stream only when owned
+    // (close_handle=True, i.e. Progress::open).
+    void close() {
+        if (closed_) return;
+        closed_ = true;
+        if (own_) buf_ = nullptr;
+    }
+
+    // Re-point the non-owning progress pointer. ReadContext calls this when
+    // its Progress member is moved (a moved ProgressReader would otherwise
+    // keep pointing at the moved-from Progress).
+    void rebind(Progress* progress) { progress_ = progress; }
+
+private:
+    static constexpr int kChunk = 4096;
+    std::shared_ptr<std::streambuf> buf_;
+    Progress* progress_;
+    TaskId task_;
+    bool own_;
+    bool closed_{false};
+};
+
+inline ProgressReader Progress::wrap_file(std::shared_ptr<std::streambuf> file,
+                                          std::optional<double> total,
+                                          std::optional<TaskId> task_id,
+                                          std::string description) {
+    auto total_bytes = total;
+    if (!total_bytes.has_value() && task_id.has_value())
+        total_bytes = tasks_[static_cast<size_t>(*task_id)].total;
+    if (!total_bytes.has_value())
+        throw std::invalid_argument(
+            "unable to get the total number of bytes, please specify 'total'");
+    TaskId tid;
+    if (task_id.has_value()) {
+        Update u;
+        u.total = total_bytes;
+        update(*task_id, u, now());
+        tid = *task_id;
+    } else {
+        tid = add_task(description, total_bytes, 0.0, true, true, now());
+    }
+    return ProgressReader(std::move(file), this, tid, false);
+}
+
+inline ProgressReader Progress::open(const std::string& path, std::string mode,
+                                     std::optional<double> total,
+                                     std::optional<TaskId> task_id,
+                                     std::string description) {
+    std::string m = mode;
+    std::sort(m.begin(), m.end());
+    if (m != "br" && m != "rt" && m != "r")
+        throw std::invalid_argument("invalid mode " + mode);
+    auto filebuf = std::make_shared<std::filebuf>();
+    if (!filebuf->open(path, std::ios::in | std::ios::binary))
+        throw std::runtime_error("cannot open " + path);
+    auto buf = std::shared_ptr<std::streambuf>(filebuf, filebuf.get());
+    if (!total.has_value()) {
+        const auto end = buf->pubseekoff(0, std::ios::end);
+        if (end < 0) throw std::runtime_error("cannot stat " + path);
+        total = static_cast<double>(end);
+        buf->pubseekoff(0, std::ios::beg);
+    }
+    TaskId tid;
+    if (task_id.has_value()) {
+        Update u;
+        u.total = total;
+        update(*task_id, u, now());
+        tid = *task_id;
+    } else {
+        tid = add_task(description, total, 0.0, true, true, now());
+    }
+    return ProgressReader(std::move(buf), this, tid, true);
+}
+
+// ── rich.progress._ReadContext ───────────────────────────────────────────────
+
+// The context manager returned by the module-level wrap_file/open: starts
+// the progress on construction, stops it (final frame) and closes the
+// reader on destruction.
+class ReadContext {
+public:
+    ReadContext(Progress progress, ProgressReader reader)
+        : progress_(std::move(progress)), reader_(std::move(reader)) {
+        reader_.rebind(&progress_);
+        progress_.start();
+    }
+    ReadContext(ReadContext&& o) noexcept
+        : progress_(std::move(o.progress_)), reader_(std::move(o.reader_)) {
+        reader_.rebind(&progress_);
+        o.active_ = false;
+    }
+    ReadContext& operator=(ReadContext&& o) noexcept {
+        if (this != &o) {
+            stop_locked();
+            progress_ = std::move(o.progress_);
+            reader_ = std::move(o.reader_);
+            reader_.rebind(&progress_);
+            active_ = o.active_;
+            o.active_ = false;
+        }
+        return *this;
+    }
+    ReadContext(const ReadContext&) = delete;
+    ReadContext& operator=(const ReadContext&) = delete;
+    ~ReadContext() { stop_locked(); }
+
+    ProgressReader& reader() { return reader_; }
+    Progress& progress() { return progress_; }
+
+private:
+    void stop_locked() {
+        if (!active_) return;
+        active_ = false;
+        progress_.stop();
+        reader_.close();
+    }
+
+    Progress progress_;
+    ProgressReader reader_;
+    bool active_{true};
+};
+
+// ── module-level rich.progress.wrap_file / open ──────────────────────────────
+
+// Column set of Python's module-level wrap_file/open: [TextColumn(description)
+// (when description is non-empty), BarColumn, DownloadColumn,
+// TimeRemainingColumn].
+inline std::vector<Progress::AnyColumn> file_tracking_columns(
+    const std::string& description) {
+    std::vector<Progress::AnyColumn> cols;
+    if (!description.empty())
+        cols.push_back(Progress::AnyColumn::of(std::make_shared<TextColumn>(
+            TextColumn("[progress.description]{task.description}"))));
+    cols.push_back(Progress::AnyColumn::of(
+        std::make_shared<BarColumn>(BarColumn())));
+    cols.push_back(Progress::AnyColumn::of(
+        std::make_shared<DownloadColumn>(DownloadColumn())));
+    cols.push_back(Progress::AnyColumn::of(
+        std::make_shared<TimeRemainingColumn>(TimeRemainingColumn())));
+    return cols;
+}
+
+// Python rich.progress.wrap_file(file, total, description=..., console=...,
+// disable=..., get_time=...) -> context manager over a tracking reader.
+inline ReadContext wrap_file(std::shared_ptr<std::streambuf> file, double total,
+                             rich::Console* console,
+                             std::string description = "Reading...",
+                             bool disable = false,
+                             std::function<double()> get_time = nullptr) {
+    Progress p(file_tracking_columns(description), false, 30.0, disable);
+    p.set_console(console);
+    if (get_time) p.set_get_time(std::move(get_time));
+    ProgressReader r =
+        p.wrap_file(std::move(file), total, std::nullopt, description);
+    return ReadContext(std::move(p), std::move(r));
+}
+
+// Python rich.progress.open(path, mode="r", total=None, description=...,
+// console=..., disable=..., get_time=...) -> context manager over a tracking
+// reader (total defaults to the file size).
+inline ReadContext open(const std::string& path, std::string mode = "r",
+                        std::optional<double> total = std::nullopt,
+                        rich::Console* console = nullptr,
+                        std::string description = "Reading...",
+                        bool disable = false,
+                        std::function<double()> get_time = nullptr) {
+    Progress p(file_tracking_columns(description), false, 30.0, disable);
+    p.set_console(console);
+    if (get_time) p.set_get_time(std::move(get_time));
+    ProgressReader r =
+        p.open(path, mode, total, std::nullopt, description);
+    return ReadContext(std::move(p), std::move(r));
 }
 
 } // namespace rich::progress
