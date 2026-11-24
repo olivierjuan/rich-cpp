@@ -1,5 +1,6 @@
 #pragma once
 #include "rich_export.h"
+#include "Errors.h"
 #include <string_view>
 #include <string>
 #include <vector>
@@ -23,8 +24,10 @@ namespace rich {
 
 struct RICH_EXPORT Color {
     // Mirrors Python rich.color.ColorType (0 = unset here; Python has no
-    // "none", its constructor default is ColorType.DEFAULT).
-    enum class Type { None, Standard, Rgb, Charcoal, Default };
+    // "none", its constructor default is ColorType.DEFAULT). Windows =
+    // ColorType.WINDOWS (legacy 16-color Windows palette; SGR codes are
+    // identical to the standard 0-15 range).
+    enum class Type { None, Standard, Rgb, Charcoal, Windows, Default };
     Type type{Type::None};
     uint8_t r{0};
     uint8_t g{0};
@@ -64,8 +67,13 @@ struct RICH_EXPORT Color {
     constexpr bool operator==(const Color&) const = default;
 };
 
-// Python rich.color.ColorSystem (the value a console renders colors to).
-enum class ColorSystem { Standard = 1, EightBit = 2, Truecolor = 3 };
+// Python rich.color.ColorSystem (IntEnum 1-4; 4 = the 16-color legacy
+// Windows console palette, selected by Python on a no-VT Windows terminal).
+enum class ColorSystem { Standard = 1, EightBit = 2, Truecolor = 3, Windows = 4 };
+
+// Python console.COLOR_SYSTEMS — parse a color-system name. nullopt for an
+// unknown name (Python: KeyError).
+RICH_EXPORT std::optional<ColorSystem> parse_color_system(std::string_view name);
 
 // Python Color.downgrade: convert a color to a system with fewer colors.
 RICH_EXPORT Color downgrade_color(const Color& c, ColorSystem system);
@@ -241,7 +249,7 @@ RICH_EXPORT std::string style_sgr(const Style& s, ColorSystem system,
                                   bool strip_color = false);
 // Python Style.parse: a full style definition — space-separated words
 // (attribute words + aliases, colors, `on <color>` backgrounds). An
-// unrecognized word throws std::invalid_argument (Python: StyleSyntaxError).
+// unrecognized word throws rich::StyleSyntaxError (Python Style.parse).
 RICH_EXPORT Style parse_style_def(std::string_view definition);
 
 struct ConsoleOptions {
@@ -249,6 +257,12 @@ struct ConsoleOptions {
     size_t height{0}; // 0 = auto-detect (defaults to 25 rows)
     bool record{false};
     bool legacy_windows{false};
+    // Python Console(ascii_only=...): force ASCII glyphs (box substitution,
+    // progress bar "-" model).
+    bool ascii_only{false};
+    // Python Console(safe_box=...): substitute boxes that don't render on
+    // legacy Windows raster fonts (see box::box_substitute).
+    bool safe_box{true};
     // Python Console(force_terminal=...): nullopt = auto-detect TTY,
     // true = force styled output, false = force plain.
     std::optional<bool> force_terminal;
@@ -289,7 +303,7 @@ public:
     explicit Theme(bool inherit) : styles_(inherit ? default_styles() : std::map<std::string, Style>{}) {}
     // String definitions are parsed like style definitions (words such as
     // "bold red", "rgb(249,38,114)", "on blue"); an unparseable definition
-    // throws std::invalid_argument (Python: StyleSyntaxError).
+    // throws rich::StyleSyntaxError (Python Style.parse).
     Theme(const std::map<std::string, std::string>& definitions, bool inherit = true)
         : styles_(inherit ? default_styles() : std::map<std::string, Style>{}) {
         for (const auto& [name, def] : definitions)
@@ -536,6 +550,8 @@ public:
     size_t width() const noexcept { return options_.width; }
     size_t height() const noexcept { return options_.height; }
     bool legacy_windows() const noexcept { return options_.legacy_windows; }
+    bool ascii_only() const noexcept { return options_.ascii_only; }
+    bool safe_box() const noexcept { return options_.safe_box; }
     // Python Console.is_terminal: force_terminal wins; otherwise true only
     // for C stdio streams attached to a TTY (ostringstream/file -> false).
     bool is_terminal() const;
@@ -919,8 +935,12 @@ private:
 // Segment/Style/Options/Console defined, and the render helpers below need
 // the engine — so Text.h is pulled in at global scope between the two.
 // parse_markup is forward-declared: text::Text::from_markup (in Text.h)
-// calls it before its definition below.
-RICH_EXPORT std::vector<Segment> parse_markup(std::string_view sv);
+// calls it before its definition below. Python markup.render(markup, style,
+// emoji, emoji_variant): `style` is the base style under every span, `emoji`
+// gates :shortcode: replacement, `emoji_variant` the default -text/-emoji.
+RICH_EXPORT std::vector<Segment> parse_markup(
+    std::string_view sv, std::string_view style = "", bool emoji = true,
+    std::string_view emoji_variant = "");
 } // namespace rich
 
 #include <Text.h>
@@ -985,7 +1005,11 @@ struct StyledText {
     std::string content;
     std::string end{"\n"};
 };
-RICH_EXPORT std::vector<Segment> parse_markup(std::string_view sv);
+// Python rich.markup.render — see the forward declaration above (defaults
+// live on the first declaration).
+RICH_EXPORT std::vector<Segment> parse_markup(
+    std::string_view sv, std::string_view style, bool emoji,
+    std::string_view emoji_variant);
 // Python rich.markup.escape: escape literal "[" so text survives markup
 // parsing ("a [b]" -> "a \\[b]"; a bare "]" never opens a tag).
 RICH_EXPORT std::string markup_escape(std::string_view sv);

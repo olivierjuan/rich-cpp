@@ -83,6 +83,7 @@ TEST_CASES = [
     "scope_log",
     "print_opts",
     "live_tty",
+    "parity_extras",
 ]
 
 # Per-test piped stdin for the C++ runner (the Python oracle scripts its

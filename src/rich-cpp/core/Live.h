@@ -148,6 +148,7 @@ public:
         if (o.force_terminal.has_value()) m.force_terminal = o.force_terminal;
         if (o.no_color.has_value()) m.no_color = o.no_color;
         if (o.legacy_windows) m.legacy_windows = true;
+        if (o.ascii_only) m.ascii_only = true;
         if (o.record) m.record = true;
         return m;
     }

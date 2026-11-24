@@ -147,6 +147,15 @@ inline std::tuple<Style, Style, Style> number_styles(
     const Color& base_bg) {
     Style background_style;
     background_style.bg_color = base_bg;
+    // Python: background_style.transparent_background -> (null, dim, null).
+    // ANSI themes (Style.null() background) and no-background consoles hit
+    // this.
+    if (base_bg.type == Color::Type::None) {
+        Style dim;
+        dim.dim = true;
+        dim.explicit_bits = 0x0002;
+        return {Style{}, background_style + dim, Style{}};
+    }
     const auto cs = c.active_color_system();
     if (!cs.has_value() || *cs == ColorSystem::Standard) {
         Style dim;
@@ -181,7 +190,7 @@ inline size_t cells_of(const std::vector<Segment>& segs) {
 }
 
 inline std::vector<Segment> crop_pad(const std::vector<Segment>& line, size_t width,
-                                     const Style& pad_style) {
+                                     const Style& pad_style, bool pad = true) {
     std::vector<Segment> out;
     size_t pos = 0;
     bool truncated = false;
@@ -216,7 +225,7 @@ inline std::vector<Segment> crop_pad(const std::vector<Segment>& line, size_t wi
         pos = width;
         truncated = true;
     }
-    if (pos < width)
+    if (pad && pos < width)
         out.push_back({std::string(width - pos, ' '), pad_style});
     return out;
 }
@@ -225,12 +234,13 @@ inline std::vector<Segment> crop_pad(const std::vector<Segment>& line, size_t wi
 // words, then split the segment stream at the cell offsets and pad each
 // wrapped line to width with the base style (justify="left").
 inline std::vector<std::vector<Segment>> wrap_line(const std::vector<Segment>& line,
-                                                   size_t width, const Style& base) {
+                                                   size_t width, const Style& base,
+                                                   bool pad = true) {
     std::string plain;
     for (const auto& s : line)
         plain += s.text;
     if (width == 0 || unicode::string_cell_len(plain) <= width) {
-        auto one = crop_pad(line, width, base);
+        auto one = crop_pad(line, width, base, pad);
         return {std::move(one)};
     }
     std::vector<size_t> breaks;
@@ -345,9 +355,11 @@ inline std::vector<std::vector<Segment>> wrap_line(const std::vector<Segment>& l
             } else
                 ++i2;
         }
-        const size_t len = cells_of(l);
-        if (len < width)
-            l.push_back({std::string(width - len, ' '), base});
+        if (pad) {
+            const size_t len = cells_of(l);
+            if (len < width)
+                l.push_back({std::string(width - len, ' '), base});
+        }
     }
     return out;
 }
@@ -361,11 +373,20 @@ inline std::vector<rich::Segment> Syntax::render(const rich::Console& c,
     const size_t width = (opt.width > 0) ? opt.width : 80;
     const bool legacy = c.legacy_windows();
 
-    // theme + base styles
-    const pg::PgTheme* th = pg::pg_find_theme(theme.c_str());
-    if (!th)
-        th = pg::pg_find_theme("default");
-    const Color theme_bg = detail::hex_color(th->background, Color::rgb(0, 0, 0));
+    // theme + base styles. Python Syntax: theme name in RICH_SYNTAX_THEMES
+    // (ansi_light/ansi_dark) -> ANSISyntaxTheme (no background, style-string
+    // lookup with most->least-specific token walk); otherwise a pygments
+    // theme (ClassNotFound -> "default").
+    size_t ansi_n = 0;
+    const pg::AnsiThemeEntry* ansi = pg::pg_find_ansi_theme(theme.c_str(), ansi_n);
+    const pg::PgTheme* th =
+        ansi ? nullptr : (pg::pg_find_theme(theme.c_str())
+                              ? pg::pg_find_theme(theme.c_str())
+                              : pg::pg_find_theme("default"));
+    // ANSISyntaxTheme.get_background_style() = Style.null() -> no background.
+    const Color theme_bg = ansi
+                               ? Color{}
+                               : detail::hex_color(th->background, Color::rgb(0, 0, 0));
     const Color base_bg = o.background_color ? *o.background_color : theme_bg;
     const Style bg_style{.bg_color = base_bg};
 
@@ -455,7 +476,8 @@ inline std::vector<rich::Segment> Syntax::render(const rich::Console& c,
     std::vector<std::vector<Segment>> lines;
     std::vector<Segment> cur;
     for (const auto& t : toks) {
-        Style st = detail::theme_token_style(th, theme_bg, t.token.c_str());
+        Style st = ansi ? pg::pg_ansi_token_style(ansi, ansi_n, t.token.c_str())
+                        : detail::theme_token_style(th, theme_bg, t.token.c_str());
         // Python: text.stylize(f"on {background_color}") after tokenization —
         // overrides the background of every token span.
         if (o.background_color)
@@ -494,7 +516,9 @@ inline std::vector<rich::Segment> Syntax::render(const rich::Console& c,
     //    indent, or empty at the end). Complex-path style: base + theme
     //    Comment + dim + user bg, then italic=False forced.
     if (o.indent_guides && o.tab_size > 0) {
-        Style guide = bg_style + detail::theme_token_style(th, theme_bg, "Comment");
+        Style guide =
+            bg_style + (ansi ? pg::pg_ansi_token_style(ansi, ansi_n, "Comment")
+                             : detail::theme_token_style(th, theme_bg, "Comment"));
         guide.dim = true;
         guide.explicit_bits |= 0x0002; // dim explicit
         // + Style(italic=False): drop any theme italic
@@ -575,15 +599,22 @@ inline std::vector<rich::Segment> Syntax::render(const rich::Console& c,
         detail::number_styles(c, th, theme_bg, base_bg);
     const Style pointer_style{.color = Color::from_ansi(31)}; // red
     const std::string pointer = legacy ? "> " : "\xE2\x9D\xB1 "; // ❱
+    // Python: pad=not transparent_background for every layout path —
+    // opaque pygments themes pad short lines to code_width (render_lines
+    // pad=True / adjust_line_length), transparent (ANSI) themes don't.
+    const bool transparent_bg =
+        base_bg.type == Color::Type::None || base_bg.type == Color::Type::Default;
+    const bool pad_lines = !transparent_bg;
     std::vector<Segment> out;
     const int range_offset = (o.line_range_start > 0) ? o.line_range_start - 1 : 0;
     for (size_t idx = 0; idx < lines.size(); ++idx) {
         const int line_no = o.start_line + range_offset + static_cast<int>(idx);
         std::vector<std::vector<Segment>> wrapped;
         if (o.word_wrap) {
-            wrapped = detail::wrap_line(lines[idx], code_width, bg_style);
+            wrapped = detail::wrap_line(lines[idx], code_width, bg_style, pad_lines);
         } else {
-            std::vector<Segment> one = detail::crop_pad(lines[idx], code_width, bg_style);
+            std::vector<Segment> one =
+                detail::crop_pad(lines[idx], code_width, bg_style, pad_lines);
             if (lines[idx].empty() && (o.line_numbers || o.indent_guides))
                 // complex path: Text("").render() yields Segment("", None)
                 one.insert(one.begin(), {"", rich::detail::kNoneStyle()});

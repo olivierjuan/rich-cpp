@@ -95,6 +95,9 @@ struct TableOptions {
     std::string title;
     box::Box box{box::ROUNDED};
     bool has_box{true};  // box=None -> false
+    // Python Table.safe_box (default None): resolve against console.safe_box
+    // for the legacy-Windows box substitution.
+    std::optional<bool> safe_box;
     std::string caption;
     bool expand{false};
     bool show_header{true};
@@ -377,8 +380,13 @@ public:
         // Python _render: with show_header=False the box is replaced by
         // box.get_plain_headed_box() (PLAIN_HEADED_SUBSTITUTIONS maps the
         // five double-headed boxes to their plain variants; others are
-        // identity).
-        const box::Box* eff_box = &options_.box;
+        // identity). The substitute step (legacy Windows / ascii_only,
+        // Box.substitute) runs before it, on the original box.
+        const box::Box* sub_box =
+            box::box_substitute(options_.box, con.legacy_windows(),
+                                con.ascii_only(),
+                                options_.safe_box.value_or(con.safe_box()));
+        const box::Box* eff_box = sub_box;
         if (!options_.show_header) {
             if (*eff_box == box::HEAVY_HEAD ||
                 *eff_box == box::SQUARE_DOUBLE_HEAD)

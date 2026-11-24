@@ -2715,4 +2715,99 @@ inline const PgTheme* pg_find_theme(const char* name) {
         if (t->name && strcmp(t->name, name) == 0) return t;
     return nullptr;
 }
+
+// ── hand-written: rich.syntax ANSISyntaxTheme tables (syntax.py:69-123) ────
+// Keys are the C++ relative token names (pygments tuples minus the leading
+// "Token"); "" is the root Token entry (Style()). Token strings the lexers
+// emit match these names directly.
+struct AnsiThemeEntry {
+    const char* token;
+    const char* style;  // rich style word list (see parse_style_def)
+};
+static const AnsiThemeEntry kansi_light[] = {
+    {"", ""},
+    {"Text.Whitespace", "white"},
+    {"Comment", "dim"},
+    {"Comment.Preproc", "cyan"},
+    {"Keyword", "blue"},
+    {"Keyword.Type", "cyan"},
+    {"Operator.Word", "magenta"},
+    {"Name.Builtin", "cyan"},
+    {"Name.Function", "green"},
+    {"Name.Namespace", "cyan underline"},
+    {"Name.Class", "green underline"},
+    {"Name.Exception", "cyan"},
+    {"Name.Decorator", "magenta bold"},
+    {"Name.Variable", "red"},
+    {"Name.Constant", "red"},
+    {"Name.Attribute", "cyan"},
+    {"Name.Tag", "bright_blue"},
+    {"Literal.String", "yellow"},
+    {"Literal.Number", "blue"},
+    {"Generic.Deleted", "bright_red"},
+    {"Generic.Inserted", "green"},
+    {"Generic.Heading", "bold"},
+    {"Generic.Subheading", "magenta bold"},
+    {"Generic.Prompt", "bold"},
+    {"Generic.Error", "bright_red"},
+    {"Error", "red underline"},
+};
+static const AnsiThemeEntry kansi_dark[] = {
+    {"", ""},
+    {"Text.Whitespace", "bright_black"},
+    {"Comment", "dim"},
+    {"Comment.Preproc", "bright_cyan"},
+    {"Keyword", "bright_blue"},
+    {"Keyword.Type", "bright_cyan"},
+    {"Operator.Word", "bright_magenta"},
+    {"Name.Builtin", "bright_cyan"},
+    {"Name.Function", "bright_green"},
+    {"Name.Namespace", "bright_cyan underline"},
+    {"Name.Class", "bright_green underline"},
+    {"Name.Exception", "bright_cyan"},
+    {"Name.Decorator", "bright_magenta bold"},
+    {"Name.Variable", "bright_red"},
+    {"Name.Constant", "bright_red"},
+    {"Name.Attribute", "bright_cyan"},
+    {"Name.Tag", "bright_blue"},
+    {"Literal.String", "yellow"},
+    {"Literal.Number", "bright_blue"},
+    {"Generic.Deleted", "bright_red"},
+    {"Generic.Inserted", "bright_green"},
+    {"Generic.Heading", "bold"},
+    {"Generic.Subheading", "bright_magenta bold"},
+    {"Generic.Prompt", "bold"},
+    {"Generic.Error", "bright_red"},
+    {"Error", "red underline"},
+};
+// syntax.py RICH_SYNTAX_THEMES lookup; nullptr when the name is not one of
+// the two built-in ANSI themes (n_entries untouched).
+static const AnsiThemeEntry* pg_find_ansi_theme(const char* name,
+                                                size_t& n_entries) {
+    if (name && strcmp(name, "ansi_light") == 0) {
+        n_entries = sizeof(kansi_light) / sizeof(kansi_light[0]);
+        return kansi_light;
+    }
+    if (name && strcmp(name, "ansi_dark") == 0) {
+        n_entries = sizeof(kansi_dark) / sizeof(kansi_dark[0]);
+        return kansi_dark;
+    }
+    return nullptr;
+}
+// ANSISyntaxTheme.get_style_for_token: walk the token from most specific to
+// least specific (strip trailing ".component"); no entry -> Style{}
+// (Python _missing_style = Style.null()).
+static inline rich::Style pg_ansi_token_style(const AnsiThemeEntry* e,
+                                              size_t n, const char* tok) {
+    std::string cur(tok);
+    for (;;) {
+        for (size_t i = 0; i < n; ++i)
+            if (strcmp(e[i].token, cur.c_str()) == 0)
+                return rich::parse_style_def(e[i].style);
+        const auto dot = cur.rfind('.');
+        if (dot == std::string::npos)
+            return rich::Style{};
+        cur.erase(dot);
+    }
+}
 } // namespace rich::pg

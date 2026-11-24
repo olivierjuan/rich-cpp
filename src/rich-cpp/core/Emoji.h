@@ -71,11 +71,18 @@ inline std::pair<size_t, size_t> measure_item(const Emoji& e, const rich::Consol
     return {0, max_w};
 }
 
-// Python _emoji_replace(text): replace known :shortcode: tokens, leave the
-// rest of the text (including unknown codes) byte-for-byte unchanged.
-inline std::string replace(std::string_view text) {
+// Python _emoji_replace(text, default_variant): replace known :shortcode:
+// tokens, leave the rest of the text (including unknown codes)
+// byte-for-byte unchanged. default_variant ("text"/"emoji", empty = none)
+// appends U+FE0E/U+FE0F to codes without an explicit -text/-emoji suffix.
+inline std::string replace(std::string_view text,
+                           std::string_view default_variant = "") {
     static constexpr std::string_view kVariantEmoji = "\xEF\xB8\x8F"; // U+FE0F
     static constexpr std::string_view kVariantText  = "\xEF\xB8\x8E"; // U+FE0E
+    const std::string_view default_code =
+        default_variant == "text"   ? kVariantText
+        : default_variant == "emoji" ? kVariantEmoji
+                                     : std::string_view{};
 
     std::string out;
     out.reserve(text.size());
@@ -111,6 +118,8 @@ inline std::string replace(std::string_view text) {
         } else if (body.size() >= 5 && body.substr(body.size() - 5) == "-text") {
             variant = kVariantText;
             body.remove_suffix(5);
+        } else {
+            variant = default_code;  // Python get_variant(variant, default)
         }
         // Python lowercases the name before lookup (ASCII shortcodes only).
         std::string name(body);

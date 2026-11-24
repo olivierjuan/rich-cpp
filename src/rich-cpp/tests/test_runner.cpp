@@ -23,6 +23,7 @@
 #include <json/Json.h>
 #include <ProgressBar.h>
 #include <Progress.h>
+#include <Bar.h>
 #include <Filesize.h>
 #include <highlight/Syntax.h>
 #include <markdown/Markdown.h>
@@ -3110,6 +3111,248 @@ int main(int argc, char* argv[]) {
             live.start();
             live.stop();
             out += oss.str();
+        }
+        std::cout << out;
+        return 0;
+    } else if (test_name == "parity_extras") {
+        // Gap-parity batch — mirrors the Python oracle:
+        // Bar renders, box substitution (legacy/ascii), ANSI syntax themes,
+        // named exception messages, cells split_text/set_cell_size,
+        // ColorSystem.WINDOWS downgrade, markup base style + emoji variant.
+        std::string out;
+        // (1) Bar renders (no_color: block glyphs only)
+        {
+            std::ostringstream oss;
+            rich::ConsoleOptions bopts{.width = 40, .record = true,
+                                       .legacy_windows = false,
+                                       .no_color = true};
+            rich::Console con(oss, bopts);
+            con.print(rich::AnyRenderable(rich::Bar(10.0, 3.0, 7.0, 20)));
+            con.print(rich::AnyRenderable(rich::Bar(4.0, 1.0, 3.0, 17)));
+            con.print(rich::AnyRenderable(rich::Bar(10.0, 9.0, 2.0, 12)));
+            con.print(rich::AnyRenderable(
+                rich::Bar(10.0, 2.0, 8.0, 20, "red", "blue")));
+            out += oss.str();
+        }
+        out += "===\n";
+        // (2) Bar color parse error message
+        {
+            try {
+                rich::Bar b(10.0, 0.0, 5.0, std::nullopt, "notacolor",
+                            "default");
+                (void)b;
+                out += "NO-THROW\n";
+            } catch (const rich::ColorParseError& e) {
+                out += e.what();
+                out += "\n";
+            }
+        }
+        // (3) box substitution: legacy windows + ascii_only consoles
+        {
+            std::ostringstream oss2;
+            rich::ConsoleOptions lopts{.width = 30, .height = 25,
+                                       .record = true,
+                                       .legacy_windows = true,
+                                       .force_terminal = true};
+            rich::Console lcon(oss2, lopts);
+            lcon.print(rich::AnyRenderable(rich::panel::Panel(
+                rich::AnyRenderable(rich::Text{std::string("rounded"), {}}),
+                {.title = "L", .width = 16, .box = rich::box::ROUNDED})));
+            lcon.print(rich::AnyRenderable(rich::panel::Panel(
+                rich::AnyRenderable(rich::Text{std::string("heavy"), {}}),
+                {.width = 16, .box = rich::box::HEAVY_HEAD})));
+            lcon.print(rich::AnyRenderable(rich::panel::Panel(
+                rich::AnyRenderable(rich::Text{std::string("sh"), {}}),
+                {.width = 16, .box = rich::box::SIMPLE_HEAVY})));
+            lcon.print(rich::AnyRenderable(rich::panel::Panel(
+                rich::AnyRenderable(rich::Text{std::string("mh"), {}}),
+                {.width = 16, .box = rich::box::MINIMAL_HEAVY_HEAD})));
+            rich::ConsoleOptions aopts{.width = 30, .height = 25,
+                                       .record = true, .ascii_only = true,
+                                       .force_terminal = true};
+            rich::Console acon(oss2, aopts);
+            acon.print(rich::AnyRenderable(rich::panel::Panel(
+                rich::AnyRenderable(rich::Text{std::string("heavy2"), {}}),
+                {.width = 16, .box = rich::box::HEAVY})));
+            acon.print(rich::AnyRenderable(rich::panel::Panel(
+                rich::AnyRenderable(rich::Text{std::string("ascii keeps"), {}}),
+                {.width = 16, .box = rich::box::ASCII})));
+            rich::table::Table t3{rich::table::TableOptions{
+                .box = rich::box::HEAVY_HEAD, .width = 16}};
+            t3.add_column("A", rich::table::Justify::Left);
+            t3.add_row({"1"});
+            acon.print(rich::AnyRenderable(t3));
+            out += oss2.str();
+        }
+        out += "===\n";
+        // (4) ANSI dark syntax theme (no background)
+        {
+            std::ostringstream oss3;
+            rich::ConsoleOptions sopts{.width = 40, .record = true,
+                                       .legacy_windows = false,
+                                       .no_color = true};
+            rich::Console scon(oss3, sopts);
+            scon.print(rich::AnyRenderable(
+                rich::highlight::Syntax{"def f(x):\n    return x + 1",
+                                        "python", "ansi_dark", {}}));
+            out += oss3.str();
+        }
+        out += "===\n";
+        // (5) named exception messages
+        {
+            std::ostringstream msg;
+            try {
+                rich::parse_markup(std::string_view("[/x]"));
+                msg << "NO-THROW\n";
+            } catch (const rich::MarkupError& e) {
+                msg << e.what() << "\n";
+            }
+            out += msg.str();
+            msg.str("");
+            msg.clear();
+            try {
+                rich::parse_markup(std::string_view("[red]hi[/green]"));
+                msg << "NO-THROW\n";
+            } catch (const rich::MarkupError& e) {
+                msg << e.what() << "\n";
+            }
+            out += msg.str();
+            msg.str("");
+            msg.clear();
+            try {
+                rich::parse_markup(std::string_view("[/]"));
+                msg << "NO-THROW\n";
+            } catch (const rich::MarkupError& e) {
+                msg << e.what() << "\n";
+            }
+            out += msg.str();
+            msg.str("");
+            msg.clear();
+            try {
+                rich::Style s = rich::parse_style_def("on");
+                (void)s;
+                msg << "NO-THROW\n";
+            } catch (const rich::StyleSyntaxError& e) {
+                msg << e.what() << "\n";
+            }
+            out += msg.str();
+            msg.str("");
+            msg.clear();
+            try {
+                rich::Style s = rich::parse_style_def("on nopecolor");
+                (void)s;
+                msg << "NO-THROW\n";
+            } catch (const rich::StyleSyntaxError& e) {
+                msg << e.what() << "\n";
+            }
+            out += msg.str();
+            msg.str("");
+            msg.clear();
+            {
+                std::ostringstream oss4;
+                rich::ConsoleOptions sopts{.width = 40, .record = true,
+                                           .legacy_windows = false,
+                                           .no_color = true};
+                rich::Console scon(oss4, sopts);
+                try {
+                    rich::Style s = scon.get_style("nope_style_name", "");
+                    (void)s;
+                    msg << "NO-THROW\n";
+                } catch (const rich::MissingStyle& e) {
+                    msg << e.what() << "\n";
+                }
+                out += msg.str();
+                msg.str("");
+                msg.clear();
+                try {
+                    scon.update_screen(
+                        rich::AnyRenderable(rich::Text{std::string("x"), {}}));
+                    msg << "NO-THROW\n";
+                } catch (const rich::NoAltScreen& e) {
+                    msg << e.what() << "\n";
+                }
+                out += msg.str();
+            }
+        }
+        out += "===\n";
+        // (6) cells functions on CJK/emoji
+        {
+            // Python repr of an ASCII string: single quotes, \ and ' escaped.
+            auto qstr = [](std::string_view s) {
+                std::string r;
+                r += "'";
+                for (char c : s) {
+                    if (c == '\'') r += "\\'";
+                    else if (c == '\\') r += "\\\\";
+                    else r += c;
+                }
+                r += "'";
+                return r;
+            };
+            out += qstr(rich::unicode::set_cell_size("a中b", 3));
+            out += "\n";
+            out += qstr(rich::unicode::set_cell_size("a中b", 2));
+            out += "\n";
+            auto p1 = rich::unicode::split_text("a中b", 1);
+            out += qstr(p1.first) + "|" + qstr(p1.second) + "\n";
+            auto p2 = rich::unicode::split_text("a中b", 2);
+            out += qstr(p2.first) + "|" + qstr(p2.second) + "\n";
+            auto p3 = rich::unicode::split_text("abcde", 2);
+            out += qstr(p3.first) + "|" + qstr(p3.second) + "\n";
+            auto p4 = rich::unicode::split_text("😀a", 1);
+            out += qstr(p4.first) + "|" + qstr(p4.second) + "\n";
+            out += qstr(rich::unicode::set_cell_size("😀a", 2));
+            out += "\n";
+        }
+        out += "===\n";
+        // (7) WINDOWS color system: downgrade + SGR
+        {
+            std::ostringstream oss5;
+            rich::ConsoleOptions wopts{.width = 20, .record = true,
+                                       .force_terminal = true,
+                                       .color_system =
+                                           rich::ColorSystem::Windows};
+            rich::Console wcon(oss5, wopts);
+            wcon.print(rich::AnyRenderable(rich::Text{
+                std::string("x"), rich::parse_style_def("rgb(204,51,0)")}));
+            wcon.print(rich::AnyRenderable(rich::Text{
+                std::string("y"), rich::parse_style_def("on #00ff00")}));
+            out += oss5.str();
+        }
+        out += "===\n";
+        // (8) markup base style + emoji default variant
+        {
+            std::ostringstream oss6;
+            rich::ConsoleOptions mopts{.width = 20, .record = true,
+                                       .force_terminal = true,
+                                       .color_system =
+                                           rich::ColorSystem::Standard};
+            rich::Console mcon(oss6, mopts);
+            // Python: print(markup, style="underline") = Text(style=base)
+            // with markup spans; C++: from_markup spans + base style
+            // (flattened keeps the base as a full-range span, as join does).
+            auto mt = rich::text::Text::from_markup(
+                std::string("[bold]hi [red]x[/red][/bold]"));
+            mt.set_style(rich::parse_style_def("underline"));
+            mcon.print(rich::AnyRenderable(mt));
+            out += oss6.str();
+            auto segs_t = rich::parse_markup(
+                std::string_view("hi :smile:"), std::string_view(), true,
+                std::string_view("text"));
+            std::string plain;
+            for (const auto& s : segs_t) plain += s.text;
+            out += plain + "\n";
+            auto segs_e = rich::parse_markup(
+                std::string_view("hi :smile:"), std::string_view(), true,
+                std::string_view("emoji"));
+            plain.clear();
+            for (const auto& s : segs_e) plain += s.text;
+            out += plain + "\n";
+            out += std::to_string(static_cast<int>(
+                      rich::ColorSystem::Standard)) +
+                   "|" +
+                   std::to_string(static_cast<int>(rich::ColorSystem::Windows)) +
+                   "\n";
         }
         std::cout << out;
         return 0;

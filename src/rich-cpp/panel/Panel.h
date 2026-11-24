@@ -16,6 +16,9 @@ struct PanelOptions {
     size_t width{0};  // 0 = auto, >0 = fixed width (clamped to console width)
     size_t height{0}; // 0 = fit content, >0 = fixed height (content padded)
     box::Box box{box::ROUNDED};
+    // Python Panel.safe_box (default None): resolve against console.safe_box
+    // for the legacy-Windows box substitution.
+    std::optional<bool> safe_box;
     bool expand{true};       // Python default True: stretch to console width
     std::string style;       // Python style: border + contents (default "none")
     std::string border_style; // Python border_style: added onto style for borders
@@ -136,7 +139,12 @@ public:
         };
         rich::Style style = resolve_style(options_.style);
         rich::Style border_style = style + resolve_style(options_.border_style);
-        const auto& bx = options_.box;
+        // Python panel.py: box = self.box.substitute(options, safe=safe_box)
+        // (safe_box None -> console.safe_box); legacy-Windows substitution
+        // and ascii_only fallback happen here, not on the stored box.
+        const auto& bx = *box::box_substitute(
+            options_.box, con.legacy_windows(), con.ascii_only(),
+            options_.safe_box.value_or(con.safe_box()));
 
         if (options_.show_border) {
             // Python _title: markup text, no_wrap, expand_tabs, pad(1);

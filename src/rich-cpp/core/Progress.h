@@ -86,7 +86,8 @@ public:
         const size_t width = (o_.width.has_value())
                                  ? std::min(*o_.width, max_w)
                                  : max_w;
-        const bool ascii = con.legacy_windows();
+        // Python: ascii = options.legacy_windows or options.ascii_only.
+        const bool ascii = con.legacy_windows() || con.ascii_only();
         if (o_.pulse || !o_.total.has_value()) {
             render_pulse(con, width, ascii, out);
             return out;

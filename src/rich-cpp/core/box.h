@@ -265,4 +265,24 @@ inline constexpr Box MARKDOWN = {
     " ", " ", " ", " ",
 };
 
+// box.py Box.ascii: True for the four boxes that use ASCII characters only.
+inline constexpr bool is_ascii(const Box& b) noexcept {
+    return b == ASCII || b == ASCII2 || b == ASCII_DOUBLE_HEAD || b == HORIZONTALS;
+}
+
+// box.py Box.substitute(options, safe): map boxes that don't render with
+// raster fonts on legacy Windows onto equivalents (LEGACY_WINDOWS_SUBSTITUTIONS),
+// then to ASCII when the console is ascii-only and the box is not.
+inline constexpr const Box* box_substitute(const Box& b, bool legacy_windows,
+                                           bool ascii_only, bool safe = true) noexcept {
+    if (legacy_windows && safe) {
+        if (b == ROUNDED) return &SQUARE;
+        if (b == MINIMAL_HEAVY_HEAD) return &MINIMAL;
+        if (b == SIMPLE_HEAVY) return &SIMPLE;
+        if (b == HEAVY || b == HEAVY_EDGE || b == HEAVY_HEAD) return &SQUARE;
+    }
+    if (ascii_only && !is_ascii(b)) return &ASCII;
+    return &b;
+}
+
 } // namespace rich::box

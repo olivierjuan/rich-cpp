@@ -368,13 +368,18 @@ inline std::vector<size_t> divide_cps(const std::vector<Cell>& line, size_t widt
 }
 
 // Crop a cell vector to at most `take` cells without splitting a codepoint
-// (rich.cells.set_cell_size crop direction).
+// (rich.cells.set_cell_size crop direction); a 2-cell character straddling
+// the boundary becomes one trailing space cell.
 inline std::vector<Cell> crop_cells_vec(const std::vector<Cell>& v, size_t take) {
     std::vector<Cell> out;
     size_t acc = 0;
     for (const auto& c : v) {
         size_t w = cp_width(c.cp);
-        if (acc + w > take) break;
+        if (acc + w > take) {
+            if (w == 2 && acc + 1 == take)
+                out.push_back(Cell{U' ', 0});
+            break;
+        }
         out.push_back(c);
         acc += w;
     }
@@ -555,11 +560,24 @@ public:
     }
 
     // The view Console.print renders (AnyRenderable::print_render): content
-    // and spans only — base style, justify, and overflow are dropped.
+    // and spans plus the base style as a full-range span — Python
+    // Console._collect_renderables joins through Text(" ").join([t]), and
+    // join re-adds each part's truthy base style as a full-range span before
+    // its own spans (text.py join: `if text.style: append_span(...)`).
     static Text flattened(const Text& t) {
         Text out;
         out.content_ = t.content_;
         out.spans_ = t.spans_;
+        if (t.style_.truthy()) {
+            Span s;
+            s.start = 0;
+            s.end = t.cp_count();
+            s.is_name = false;
+            s.style = t.style_;
+            // Base must precede the own spans: style_of combines in span
+            // order and later (span) styles win the explicit bits.
+            out.spans_.insert(out.spans_.begin(), std::move(s));
+        }
         return out;
     }
 
@@ -1478,7 +1496,8 @@ private:
     }
 
     // Crop the content to at most `take` cells without splitting a
-    // codepoint (rich.cells.set_cell_size crop direction).
+    // codepoint (rich.cells.set_cell_size crop direction); a 2-cell
+    // character straddling the boundary becomes one trailing space.
     std::string crop_cells_str(size_t take) const {
         std::string out;
         size_t i = 0, acc = 0;
@@ -1486,7 +1505,10 @@ private:
             size_t j = i;
             char32_t cp = unicode::decode_utf8(content_, j);
             const size_t w = span_detail::cp_width(cp);
-            if (acc + w > take) break;
+            if (acc + w > take) {
+                if (w == 2 && acc + 1 == take) out.push_back(' ');
+                break;
+            }
             out.append(content_, i, j - i);
             acc += w;
             i = j;
@@ -1642,12 +1664,12 @@ inline std::pair<size_t, size_t> measure_item(const Text& t, const rich::Console
 
 // Python Console._collect_renderables: Text objects printed via
 // Console.print (or Console.log) are collected through Text(" ").join([t]);
-// join() builds its result from the separator's blank_copy(), so the
-// original Text's base style, justify, and overflow are lost — only the
-// content and spans survive. The dedicated AnyRenderable model supplies
-// that flattened view to the print path, while render/measure (used by
-// containers like Panel and Group, which call Console.render directly)
-// keep the full Text semantics.
+// join() builds its result from the separator's blank_copy() — the original
+// Text's justify and overflow are lost, but its truthy base style is
+// re-added as a full-range span before its own spans. The dedicated
+// AnyRenderable model supplies that flattened view to the print path, while
+// render/measure (used by containers like Panel and Group, which call
+// Console.render directly) keep the full Text semantics.
 //
 // (Full specializations of a class member template must be declared in the
 // namespace enclosing the class — namespace rich — not rich::text.)
@@ -1655,11 +1677,7 @@ namespace rich {
 
 template<>
 struct AnyRenderable::Model<text::Text> final : AnyRenderable::Concept {
-    explicit Model(const text::Text& t) : t_(t), flat_(text::Text::flattened(t)) {
-#ifdef SPEC_DEBUG
-        std::cerr << "SPECIALIZED MODEL USED" << std::endl;
-#endif
-    }
+    explicit Model(const text::Text& t) : t_(t), flat_(text::Text::flattened(t)) {}
 
     std::vector<Segment> render(const Console& c, const Options& o) const override {
         return text::render_item(t_, c, o);

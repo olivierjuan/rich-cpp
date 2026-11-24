@@ -2109,6 +2109,145 @@ def generate_python_oracle(test_name: str) -> str:
                 os.environ.pop("TERM", None)
             else:
                 os.environ["TERM"] = saved_term
+    elif test_name == "parity_extras":
+        # Gap-parity batch: bar.Bar, box substitution (legacy/ascii),
+        # ANSI syntax themes, named exception messages, cells split_text/
+        # set_cell_size, ColorSystem.WINDOWS downgrade, markup base style
+        # and emoji default variant.
+        from rich.bar import Bar
+        from rich.cells import set_cell_size, split_text
+        from rich.color import ColorParseError
+        from rich.console import ColorSystem
+        from rich.errors import (
+            MarkupError,
+            MissingStyle,
+            NoAltScreen,
+            StyleSyntaxError,
+        )
+        from rich.markup import render as render_markup
+        from rich.style import Style
+        from rich.syntax import Syntax
+
+        out = io.StringIO()
+        w = out.write
+        # (1) Bar renders (no_color: block glyphs only)
+        sink = io.StringIO()
+        c = Console(file=sink, width=40, record=True, legacy_windows=False,
+                    no_color=True)
+        c.print(Bar(10, 3, 7, width=20))
+        c.print(Bar(4, 1, 3, width=17))
+        c.print(Bar(10, 9, 2, width=12))
+        c.print(Bar(10, 2, 8, width=20, color="red", bgcolor="blue"))
+        w(sink.getvalue())
+        w("===\n")
+        # (2) Bar color parse error message
+        try:
+            Bar(10, 0, 5, color="notacolor")
+            raise AssertionError("expected ColorParseError")
+        except ColorParseError as e:
+            w(str(e) + "\n")
+        # (3) box substitution: legacy windows + ascii_only consoles
+        # Python ConsoleOptions.ascii_only = not encoding.startswith("utf");
+        # force it via a cp1252 file wrapper.
+        sink2 = io.StringIO()
+        c2 = Console(file=sink2, width=30, height=25, record=True,
+                     legacy_windows=True, force_terminal=True)
+        c2.print(Panel("rounded", box=box.ROUNDED, width=16, title="L"))
+        c2.print(Panel("heavy", box=box.HEAVY_HEAD, width=16))
+        c2.print(Panel("sh", box=box.SIMPLE_HEAVY, width=16))
+        c2.print(Panel("mh", box=box.MINIMAL_HEAVY_HEAD, width=16))
+        c3buf = io.BytesIO()
+        c3file = io.TextIOWrapper(c3buf, encoding="cp1252", newline="")
+        c3 = Console(file=c3file, width=30, height=25, record=True,
+                     force_terminal=True)
+        c3.print(Panel("heavy2", box=box.HEAVY, width=16))
+        c3.print(Panel("ascii keeps", box=box.ASCII, width=16))
+        t3 = Table(box=box.HEAVY_HEAD, width=16)
+        t3.add_column("A")
+        t3.add_row("1")
+        c3.print(t3)
+        c3file.flush()
+        w(sink2.getvalue())
+        w(c3buf.getvalue().decode("cp1252"))
+        w("===\n")
+        # (4) ANSI dark syntax theme (no background)
+        sink3 = io.StringIO()
+        c4 = Console(file=sink3, width=40, record=True, legacy_windows=False,
+                     no_color=True)
+        c4.print(Syntax("def f(x):\n    return x + 1", "python",
+                        theme="ansi_dark"))
+        w(sink3.getvalue())
+        w("===\n")
+        # (5) named exception messages
+        try:
+            render_markup("[/x]")
+            raise AssertionError("expected MarkupError")
+        except MarkupError as e:
+            w(str(e) + "\n")
+        try:
+            render_markup("[red]hi[/green]")
+            raise AssertionError("expected MarkupError")
+        except MarkupError as e:
+            w(str(e) + "\n")
+        try:
+            render_markup("[/]")
+            raise AssertionError("expected MarkupError")
+        except MarkupError as e:
+            w(str(e) + "\n")
+        try:
+            Style.parse("on")
+            raise AssertionError("expected StyleSyntaxError")
+        except StyleSyntaxError as e:
+            w(str(e) + "\n")
+        try:
+            Style.parse("on nopecolor")
+            raise AssertionError("expected StyleSyntaxError")
+        except StyleSyntaxError as e:
+            w(str(e) + "\n")
+        try:
+            c4.get_style("nope_style_name")
+            raise AssertionError("expected MissingStyle")
+        except MissingStyle as e:
+            w(str(e) + "\n")
+        try:
+            c.update_screen(Text("x"))
+            raise AssertionError("expected NoAltScreen")
+        except NoAltScreen as e:
+            w(str(e) + "\n")
+        w("===\n")
+        # (6) cells functions on CJK/emoji
+        w(repr(set_cell_size("a中b", 3)) + "\n")
+        w(repr(set_cell_size("a中b", 2)) + "\n")
+        a, b = split_text("a中b", 1)
+        w(repr(a) + "|" + repr(b) + "\n")
+        a, b = split_text("a中b", 2)
+        w(repr(a) + "|" + repr(b) + "\n")
+        a, b = split_text("abcde", 2)
+        w(repr(a) + "|" + repr(b) + "\n")
+        a, b = split_text("😀a", 1)
+        w(repr(a) + "|" + repr(b) + "\n")
+        w(repr(set_cell_size("😀a", 2)) + "\n")
+        w("===\n")
+        # (7) WINDOWS color system: downgrade + SGR
+        sink4 = io.StringIO()
+        c5 = Console(file=sink4, width=20, record=True, force_terminal=True,
+                     color_system="windows")
+        c5.print(Text("x", style="rgb(204,51,0)"))
+        c5.print(Text("y", style="on #00ff00"))
+        w(sink4.getvalue())
+        w("===\n")
+        # (8) markup base style + emoji default variant
+        sink5 = io.StringIO()
+        c6 = Console(file=sink5, width=20, record=True, force_terminal=True,
+                     color_system="standard")
+        c6.print("[bold]hi [red]x[/red][/bold]", style="underline",
+                 emoji=False)
+        w(sink5.getvalue())
+        w(render_markup("hi :smile:", emoji_variant="text").plain + "\n")
+        w(render_markup("hi :smile:", emoji_variant="emoji").plain + "\n")
+        w(str(ColorSystem.STANDARD.value) + "|" +
+          str(ColorSystem.WINDOWS.value) + "\n")
+        return out.getvalue()
     return c.export_text()
 
 def main():

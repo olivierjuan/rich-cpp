@@ -50,6 +50,15 @@ const Palette& eight_bit_palette() {
     return p;
 }
 
+// Python console.COLOR_SYSTEMS: {"standard", "256", "truecolor", "windows"}.
+std::optional<ColorSystem> parse_color_system(std::string_view name) {
+    if (name == "standard") return ColorSystem::Standard;
+    if (name == "256") return ColorSystem::EightBit;
+    if (name == "truecolor") return ColorSystem::Truecolor;
+    if (name == "windows") return ColorSystem::Windows;
+    return std::nullopt;
+}
+
 Text Text::from_ansi(const std::string& text, const Style& style) {
     return text_from_ansi(text, style);
 }
@@ -273,6 +282,28 @@ Color downgrade_color(const Color& c, ColorSystem system) {
         // Standard number 0-7 -> SGR 30-37; 8-15 -> 90-97.
         return Color::from_ansi(static_cast<uint8_t>(n < 8 ? 30 + n : 90 + n));
     }
+    if (system == ColorSystem::Windows) {
+        if (c.type == Color::Type::Windows) return c;
+        // Python: EIGHT_BIT number < 16 maps 1:1; otherwise the source
+        // triplet (RGB direct or EIGHT_BIT_PALETTE[number]) is matched
+        // against WINDOWS_PALETTE.
+        int r, g, b;
+        if (c.type == Color::Type::Rgb) {
+            r = c.r; g = c.g; b = c.b;
+        } else {  // Charcoal
+            if (c.ansi < 16) {
+                Color w;
+                w.type = Color::Type::Windows;
+                w.ansi = c.ansi;
+                return w;
+            }
+            eight_bit_triplet(c.ansi, r, g, b);
+        }
+        Color w;
+        w.type = Color::Type::Windows;
+        w.ansi = static_cast<uint8_t>(windows_palette().match(r, g, b));
+        return w;
+    }
     return c;
 }
 
@@ -283,6 +314,11 @@ inline std::string color_sgr(const Color& c, bool foreground) {
         return foreground ? "39" : "49";
     case Color::Type::Standard:
         return std::to_string(foreground ? c.ansi : c.ansi + 10);
+    case Color::Type::Windows:
+        // Same SGR math as the standard 0-15 range (ansi = palette index).
+        return std::to_string(
+            foreground ? (c.ansi < 8 ? 30 + c.ansi : 90 + (c.ansi - 8))
+                       : (c.ansi < 8 ? 40 + c.ansi : 100 + (c.ansi - 8)));
     case Color::Type::Charcoal:
         return std::string(foreground ? "38;5;" : "48;5;") + std::to_string(c.ansi);
     case Color::Type::Rgb:
@@ -352,7 +388,9 @@ std::string repeat_utf8_core(std::string_view glyph, size_t count) {
 
 namespace {
 // Crop sv to at most `take` cells (never splitting a codepoint); mirrors
-// rich.cells.set_cell_size in the crop direction.
+// rich.cells.set_cell_size in the crop direction — a 2-cell character
+// straddling the boundary becomes one trailing space (set_cell_size /
+// Segment._split_cells semantics).
 std::string crop_cells(std::string_view sv, size_t take) {
     std::string cut;
     if (take == 0) return cut;
@@ -362,7 +400,10 @@ std::string crop_cells(std::string_view sv, size_t take) {
         size_t j = i;
         char32_t cp = unicode::decode_utf8(sv, j);
         size_t w = static_cast<size_t>(unicode::get_character_cell_size(cp));
-        if (cells + w > take) break;
+        if (cells + w > take) {
+            if (w == 2 && cells + 1 == take) cut.push_back(' ');
+            break;
+        }
         cut.append(sv.substr(i, j - i));
         cells += w;
         i = j;
@@ -753,12 +794,13 @@ void Console::print(const AnyRenderable& ar) {
     // Layouts query Console::height() instead.
     Options opt{.width = active_w};
     // Python print(): renderables pass through _collect_renderables, which
-    // joins Text objects via Text(" ").join — dropping their base style,
-    // justify, and overflow (print_render implements that). Other
-    // renderables render unchanged. Segments then pass through
-    // Segment.split_and_crop_lines(width, pad=False); each '\n' becomes a
-    // standalone style=None segment, over-wide lines crop at cell boundaries.
-    // (Renderables carry their own trailing newline, cf. Text end="\n".)
+    // joins Text objects via Text(" ").join — re-adding each truthy base
+    // style as a full-range span (justify and overflow are not part of the
+    // joined view). Other renderables render unchanged. Segments then pass
+    // through Segment.split_and_crop_lines(width, pad=False); each '\n'
+    // becomes a standalone style=None segment, over-wide lines crop at cell
+    // boundaries. (Renderables carry their own trailing newline, cf. Text
+    // end="\n".)
     // Python print(): the collected renderable list then passes through each
     // render hook in push order (render_hooks = self._render_hooks[:] —
     // snapshot taken at call time), and every surviving renderable is
@@ -815,7 +857,7 @@ void Console::update_screen(const AnyRenderable& renderable,
                             const std::optional<Options>& options) {
     // Python errors.NoAltScreen.
     if (!is_alt_screen_)
-        throw std::runtime_error("Alt screen must be enabled to call update_screen");
+        throw NoAltScreen("Alt screen must be enabled to call update_screen");
     Options ro;
     if (options) {
         ro = *options;
@@ -842,7 +884,7 @@ void Console::update_screen(const AnyRenderable& renderable,
 void Console::update_screen_lines(const std::vector<std::vector<Segment>>& lines,
                                   int x, int y) {
     if (!is_alt_screen_)
-        throw std::runtime_error("Alt screen must be enabled to call update_screen");
+        throw NoAltScreen("Alt screen must be enabled to call update_screen");
     ScreenUpdate su{lines, x, y};
     // Python: segments = self.render(screen_update); _buffer.extend(segments);
     // _check_buffer() — C++ emit_segments is the same write+record path.
@@ -1910,6 +1952,64 @@ bool parse_color_word(std::string_view w, Color& out) {
     return false;
 }
 
+namespace {
+// Python Color.parse ColorParseError text for a word that fails
+// parse_color_word (embedded into StyleSyntaxError by Style.parse).
+// *value_error: Python raises a raw ValueError for int() of an empty field
+// (not wrapped in StyleSyntaxError) — callers throw std::invalid_argument
+// with that text instead.
+std::string color_error_text(std::string_view w, bool& value_error) {
+    value_error = false;
+    std::string s(w);
+    for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    // RE_COLOR: color\(([0-9]{1,3})\)$ matched, number > 255.
+    if (s.size() >= 8 && s.compare(0, 6, "color(") == 0 && s.back() == ')') {
+        std::string_view num = s.substr(6, s.size() - 7);
+        bool digits = !num.empty();
+        long long n = 0;
+        for (char c : num) {
+            if (c < '0' || c > '9') { digits = false; break; }
+            n = n * 10 + (c - '0');
+        }
+        if (digits && num.size() <= 3 && n > 255)
+            return "color number must be <= 255 in '" + std::string(w) + "'";
+    }
+    // RE_COLOR: rgb\(([\d\s,]+)\)$ — digits/spaces/commas only.
+    if (s.size() > 5 && s.compare(0, 4, "rgb(") == 0 && s.back() == ')') {
+        std::string_view inner = s.substr(4, s.size() - 5);
+        bool ok_chars = !inner.empty();
+        for (char c : inner)
+            if (!(c >= '0' && c <= '9') && c != ' ' && c != ',') { ok_chars = false; break; }
+        if (ok_chars) {
+            int comps = 1;
+            for (char c : inner)
+                if (c == ',') ++comps;
+            if (comps != 3)
+                return "expected three components in '" + std::string(w) + "'";
+            size_t start = 0;
+            for (int f = 0; f < 3; ++f) {
+                const size_t e = inner.find(',', start);
+                const std::string_view part = (e == std::string_view::npos)
+                                                   ? inner.substr(start)
+                                                   : inner.substr(start, e - start);
+                const size_t b2 = part.find_first_not_of(" \t");
+                if (b2 == std::string_view::npos) {
+                    value_error = true;
+                    return std::string("invalid literal for int() with base 10: '") +
+                           std::string(part) + "'";
+                }
+                long long v = 0;
+                for (size_t q = b2; q < part.size(); ++q) v = v * 10 + (part[q] - '0');
+                if (v > 255)
+                    return "color components must be <= 255 in '" + std::string(w) + "'";
+                start = (e == std::string_view::npos) ? part.size() : e + 1;
+            }
+        }
+    }
+    return "'" + std::string(w) + "' is not a valid color";
+}
+} // namespace
+
 // Python Style.parse attribute handling (both the plain word and the
 // "not <word>" negation): set the attribute + its explicit bit.
 void apply_attr(const AttrWord& a, Style& st, bool value) {
@@ -1992,10 +2092,15 @@ Style parse_style_def(std::string_view definition) {
             std::string_view color;
             next_word(color);
             if (color.empty())
-                throw std::invalid_argument("style: 'on' without a color");
-            if (!apply_tag("on " + std::string(color), out))
-                throw std::invalid_argument(std::string("style: unknown color '") +
-                                            std::string(color) + "'");
+                throw StyleSyntaxError("color expected after 'on'");
+            if (!apply_tag("on " + std::string(color), out)) {
+                bool ve = false;
+                const std::string err = color_error_text(color, ve);
+                if (ve) throw std::invalid_argument(err);
+                throw StyleSyntaxError(std::string("unable to parse '") +
+                                       std::string(color) +
+                                       "' as background color; " + err);
+            }
             continue;
         }
         if (word == "not") {
@@ -2012,13 +2117,22 @@ Style parse_style_def(std::string_view definition) {
                 }
             }
             if (!found)
-                throw std::invalid_argument(std::string("style: expected style attribute after 'not', found '") +
-                                            std::string(attr) + "'");
+                throw StyleSyntaxError(std::string("expected style attribute after 'not', found '") +
+                                       std::string(attr) + "'");
             continue;
         }
         if (!apply_tag(word, out))
-            throw std::invalid_argument(std::string("style: unknown style word '") +
-                                        std::string(word) + "'");
+            // Python Style.parse: an unrecognized word is tried as a color;
+            // failing that raises StyleSyntaxError with the ColorParseError
+            // text embedded (or a raw ValueError for int() of an empty rgb
+            // field, mirrored as std::invalid_argument).
+            {
+                bool ve = false;
+                const std::string err = color_error_text(word, ve);
+                if (ve) throw std::invalid_argument(err);
+                throw StyleSyntaxError(std::string("unable to parse '") +
+                                       std::string(word) + "' as color; " + err);
+            }
     }
     return out;
 }
@@ -2234,9 +2348,11 @@ Style Console::get_style(std::string_view name, std::string_view default_name) c
         return it->second;
     try {
         return parse_style_def(name);
-    } catch (const std::invalid_argument&) {
+    } catch (const StyleSyntaxError& e) {
+        // Python: MissingStyle(f"Failed to get style {name!r}; {error}")
         if (default_name.empty())
-            throw std::runtime_error("no style defined for '" + std::string(name) + "'");
+            throw MissingStyle("Failed to get style '" + std::string(name) +
+                               "'; " + std::string(e.what()));
         return get_style(default_name, "");
     }
 }
@@ -2402,11 +2518,21 @@ std::string markup_escape(std::string_view sv) {
     return out;
 }
 
-std::vector<Segment> parse_markup(std::string_view sv) {
+std::vector<Segment> parse_markup(std::string_view sv, std::string_view style,
+                                  bool emoji, std::string_view emoji_variant) {
+    // Python markup.render: the base style under every span.
+    const Style base_style = style.empty() ? Style{} : parse_style_def(style);
+    const std::string variant =
+        std::string(emoji_variant);  // "" | "text" | "emoji"
+    auto repl = [&](std::string_view piece) -> std::string {
+        if (!emoji) return std::string(piece);
+        return variant.empty() ? emoji::replace(piece)
+                               : emoji::replace(piece, variant);
+    };
     struct Frame { Style style; std::string name; };
     std::vector<Segment> segments;
     std::vector<Frame> stack;
-    stack.push_back({Style{}, ""});
+    stack.push_back({base_style, ""});
 
     // True when sv[b] begins a tag (with k backslashes before it at b-k):
     // tag-start char present, and a closing ']' before any '['.
@@ -2427,26 +2553,37 @@ std::vector<Segment> parse_markup(std::string_view sv) {
         while (tstart < tag.size()) apply_tag(next_tag_word(tag, tstart), next_st);
         stack.push_back({next_st, canon_tag_name(tag)});
     };
-    auto apply_tag_close = [&](std::string_view tag) {
+    auto apply_tag_close = [&](std::string_view tag, size_t tag_pos) {
         std::string_view name = tag.substr(1);
         const size_t eq = name.find('=');
-        if (eq != std::string_view::npos) name = name.substr(0, eq);
+        std::string_view bare = (eq != std::string_view::npos)
+                                    ? name.substr(0, eq)
+                                    : name;
         // Trim surrounding spaces (Python: style_name.strip()).
-        while (!name.empty() && name.front() == ' ') name.remove_prefix(1);
-        while (!name.empty() && name.back() == ' ') name.remove_suffix(1);
-        if (name.empty()) {
-            if (stack.size() > 1) stack.pop_back();
-            else stack.back().style = Style{};
+        while (!bare.empty() && bare.front() == ' ') bare.remove_prefix(1);
+        while (!bare.empty() && bare.back() == ' ') bare.remove_suffix(1);
+        if (bare.empty()) {
+            if (stack.size() > 1)
+                stack.pop_back();
+            else
+                // Python MarkupError: nothing to close.
+                throw MarkupError("closing tag '[/]' at position " +
+                                  std::to_string(tag_pos) +
+                                  " has nothing to close");
             return;
         }
-        const std::string want = canon_tag_name(name);
+        const std::string want = canon_tag_name(bare);
         for (int i = static_cast<int>(stack.size()) - 1; i >= 1; --i) {
             if (stack[i].name == want) {
                 stack.resize(static_cast<size_t>(i));
                 return;
             }
         }
-        if (stack.size() > 1) stack.pop_back();  // lenient fallback
+        // Python MarkupError: the closing tag matches no open tag (C++ used
+        // to pop one level leniently — inputs Python rejects).
+        throw MarkupError("closing tag '[" + std::string(tag) + "]' at position " +
+                          std::to_string(tag_pos) +
+                          " doesn't match any open tag");
     };
 
     size_t pos = 0;
@@ -2473,14 +2610,14 @@ std::vector<Segment> parse_markup(std::string_view sv) {
                             segments.push_back(
                                 {std::string(k / 2, '\\'), stack.back().style});
                         segments.push_back(
-                            {emoji_replace(sv.substr(b, close + 1 - b)), stack.back().style});
+                            {repl(sv.substr(b, close + 1 - b)), stack.back().style});
                         pos = close + 1;
                         continue;
                     }
-                    if (k > 0)
+                    if (k > 1)
                         segments.push_back({std::string(k / 2, '\\'), stack.back().style});
                     std::string_view tag = sv.substr(b + 1, close - b - 1);
-                    if (tag[0] == '/') apply_tag_close(tag);
+                    if (tag[0] == '/') apply_tag_close(tag, i);
                     else apply_tag_open(tag);
                     pos = close + 1;
                     continue;
@@ -2497,7 +2634,7 @@ std::vector<Segment> parse_markup(std::string_view sv) {
             const size_t close = tag_bounds(i);
             if (close != std::string_view::npos) {
                 std::string_view tag = sv.substr(i + 1, close - i - 1);
-                if (tag[0] == '/') apply_tag_close(tag);
+                if (tag[0] == '/') apply_tag_close(tag, i);
                 else apply_tag_open(tag);
                 pos = close + 1;
                 continue;
@@ -2506,7 +2643,7 @@ std::vector<Segment> parse_markup(std::string_view sv) {
             ++pos;
             continue;
         }
-        segments.push_back({emoji_replace(sv.substr(pos, i - pos)), stack.back().style});
+        segments.push_back({repl(sv.substr(pos, i - pos)), stack.back().style});
         pos = i;
     }
     return segments;
