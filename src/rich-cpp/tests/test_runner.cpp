@@ -2050,6 +2050,83 @@ int main(int argc, char* argv[]) {
         con.print("end");
         std::cout << con.export_text();
         return 0;
+    } else if (test_name == "console_live") {
+        // Console-managed live API — mirrors the Python oracle:
+        // set_window_title (terminal-gated), set_alt_screen/is_alt_screen
+        // via screen(), update_screen/update_screen_lines (NoAltScreen
+        // guard), set_live/clear_live stack.
+        std::ostringstream oss;
+        rich::ConsoleOptions opts{.width = 60, .record = true,
+                                  .legacy_windows = false, .no_color = true};
+        rich::Console con(oss, opts);
+        // (a) set_window_title on a non-terminal console: false, no output.
+        bool r_a = con.set_window_title("hello");
+        assert(!r_a);
+        // (b) update_screen / update_screen_lines outside alt screen throw
+        //     runtime_error (Python NoAltScreen).
+        bool threw = false;
+        try {
+            con.update_screen(rich::AnyRenderable(rich::Text{std::string("x"), {}}));
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        assert(threw);
+        threw = false;
+        try {
+            std::vector<std::vector<rich::Segment>> lines{{rich::Segment("x")}};
+            con.update_screen_lines(lines);
+        } catch (const std::runtime_error&) {
+            threw = true;
+        }
+        assert(threw);
+        // (c) forced terminal: set_window_title returns true (the dumb
+        //     guard swallows the ESC]0;title BEL bytes).
+        std::ostringstream oss2;
+        rich::ConsoleOptions fopts{.width = 60, .record = true,
+                                   .legacy_windows = false, .no_color = true,
+                                   .force_terminal = true};
+        rich::Console fcon(oss2, fopts);
+        bool r_c = fcon.set_window_title("Rich");
+        assert(r_c);
+        // (d) screen() context: is_alt_screen toggles; update_screen writes
+        //     a whole-screen ScreenUpdate at 0,0; update_screen_lines with an
+        //     x/y offset.
+        std::ostringstream oss3;
+        rich::ConsoleOptions sopts{.width = 20, .height = 5, .record = true,
+                                   .legacy_windows = false, .no_color = true,
+                                   .force_terminal = true};
+        rich::Console scon(oss3, sopts);
+        bool r_d0 = scon.is_alt_screen();
+        assert(!r_d0);
+        {
+            auto sc = scon.screen(true, std::string());
+            bool r_d1 = scon.is_alt_screen();
+            assert(r_d1);
+            scon.update_screen(
+                rich::AnyRenderable(rich::Text{std::string("hi"), {}}));
+            // c3.options carries the height in size only (height field
+            // unset) — no height fill, one line.
+            auto lines = scon.render_lines(
+                {rich::AnyRenderable(rich::Text{std::string("lo"), {}})},
+                rich::Options{.width = 20}, nullptr, /*pad=*/true);
+            scon.update_screen_lines(lines, 2, 1);
+        }
+        bool r_d2 = scon.is_alt_screen();
+        assert(!r_d2);
+        // (e) set_live / clear_live stack: first push is topmost, second is
+        //     not; popping both.
+        rich::live::Live live1(rich::AnyRenderable(rich::Text{std::string(""), {}}),
+                               4.0, false, oss);
+        bool r_e1 = con.set_live(live1);
+        assert(r_e1);
+        rich::live::Live live2(rich::AnyRenderable(rich::Text{std::string(""), {}}),
+                               4.0, false, oss);
+        bool r_e2 = con.set_live(live2);
+        assert(!r_e2);
+        con.clear_live();
+        con.clear_live();
+        std::cout << oss.str() << oss2.str() << oss3.str();
+        return 0;
     } else if (test_name == "spinner_registry") {
         // Spinner registry: frame selection math, ctor speed, attached text,
         // deferred speed update, custom frames/interval — mirrors the Python

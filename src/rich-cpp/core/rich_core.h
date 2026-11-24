@@ -325,6 +325,28 @@ class Capture;
 class ScreenContext;
 class Control;
 
+namespace live {
+class Live;
+}
+
+// Python rich.console.Region: an x/y/width/height screen rectangle used by
+// Console.update_screen (nullopt region = the entire screen).
+struct Region {
+    int x{0};
+    int y{0};
+    int width{0};
+    int height{0};
+};
+
+// Python rich.console.ScreenUpdate: render pre-rendered lines at an offset —
+// a CursorMoveTo(x, y+offset) control before each line. (render/measure are
+// defined after the Control class.)
+struct ScreenUpdate {
+    std::vector<std::vector<Segment>> lines;
+    int x{0};
+    int y{0};
+};
+
 class RICH_EXPORT Console {
 public:
     explicit Console(std::ostream& os = std::cout, ConsoleOptions options = {}) noexcept
@@ -339,6 +361,36 @@ public:
     void push_render_hook(std::shared_ptr<RenderHook> hook);
     // Python Console.pop_render_hook: remove the last pushed hook.
     void pop_render_hook();
+
+    // Python Console.set_alt_screen: write the alt-screen control code (via
+    // control(), so a dumb terminal receives nothing) and track the state;
+    // returns true when is_terminal and not legacy_windows (Python sets the
+    // flag even when the dumb guard swallows the bytes).
+    bool set_alt_screen(bool enable = true);
+    // Python Console.is_alt_screen.
+    bool is_alt_screen() const noexcept { return is_alt_screen_; }
+    // Python Console.set_live: push a Live onto the console's live stack
+    // (Live context managers use this); true when it became the topmost.
+    // Python Console.clear_live: pop the top live (out_of_range when empty,
+    // Python IndexError). The stack holds non-owning pointers.
+    bool set_live(live::Live& live);
+    void clear_live();
+    // Python Console.set_window_title: write Control.title (ESC]0;title BEL)
+    // on a terminal and return true; no-op returning false otherwise.
+    bool set_window_title(const std::string& title);
+    // Python Console.update_screen: render `renderable` — whole screen when
+    // region is nullopt (x=y=0, dimensions = options width, options height or
+    // console height), otherwise the region's x/y/width/height — then write
+    // the lines via update_screen_lines. Throws runtime_error unless the
+    // console is in alt screen (Python NoAltScreen).
+    void update_screen(const AnyRenderable& renderable,
+                       std::optional<Region> region = std::nullopt,
+                       const std::optional<Options>& options = std::nullopt);
+    // Python Console.update_screen_lines: write pre-rendered lines with a
+    // CursorMoveTo(x, y+offset) before each line (ScreenUpdate). Same
+    // NoAltScreen guard.
+    void update_screen_lines(const std::vector<std::vector<Segment>>& lines,
+                             int x = 0, int y = 0);
     // Python Console.log: [time] message [path:line] grid row. Time column
     // styled log.time (dim cyan), path styled log.path (dim), message
     // overflow=fold at the available width; repeated times are blanked.
@@ -451,6 +503,9 @@ private:
     // Python Console._render_hooks: stack of render hooks (shared_ptr so
     // hooks may be held by the console and the caller).
     std::vector<std::shared_ptr<RenderHook>> render_hooks_;
+    // Python Console._is_alt_screen / _live_stack (non-owning).
+    bool is_alt_screen_{false};
+    std::vector<live::Live*> live_stack_;
     bool capturing_{false};
     std::string capture_buffer_;
 };
@@ -623,6 +678,22 @@ inline std::pair<size_t, size_t> measure_item(const Control& c, const Console&,
                                               const Options&) {
     // Python Control has no __rich_measure__; codes are non-printing.
     (void)c;
+    return {0, 0};
+}
+
+inline std::vector<Segment> render_item(const ScreenUpdate& su, const Console&,
+                                        const Options&) {
+    std::vector<Segment> out;
+    for (size_t i = 0; i < su.lines.size(); ++i) {
+        out.push_back({Control::move_to(su.x, su.y + static_cast<int>(i)).str(),
+                       detail::kNoneStyle()});
+        for (const auto& s : su.lines[i]) out.push_back(s);
+    }
+    return out;
+}
+inline std::pair<size_t, size_t> measure_item(const ScreenUpdate&, const Console&,
+                                              const Options&) {
+    // Python ScreenUpdate has no __rich_measure__.
     return {0, 0};
 }
 

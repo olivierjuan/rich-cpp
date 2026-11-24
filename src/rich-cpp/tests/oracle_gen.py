@@ -1388,6 +1388,62 @@ def generate_python_oracle(test_name: str) -> str:
         c.pop_render_hook()
         c.print("end")
         return sink.getvalue()
+    elif test_name == "console_live":
+        # Console-managed live API: set_window_title (terminal-gated),
+        # set_alt_screen/is_alt_screen via the screen() context,
+        # update_screen/update_screen_lines with the NoAltScreen guard, and
+        # the set_live/clear_live stack. (Console/Text/Live come from the
+        # module imports.)
+        from rich.errors import NoAltScreen
+        from rich.segment import Segment
+
+        sink = io.StringIO()
+        c = Console(file=sink, width=60, record=True, legacy_windows=False,
+                    no_color=True)
+        # (a) set_window_title on a non-terminal console: False, no output.
+        assert c.set_window_title("hello") is False
+        # (b) update_screen / update_screen_lines outside alt screen raise
+        #     NoAltScreen.
+        try:
+            c.update_screen(Text("x"))
+            raise AssertionError("expected NoAltScreen")
+        except NoAltScreen:
+            pass
+        try:
+            c.update_screen_lines([[Segment("x")]])
+            raise AssertionError("expected NoAltScreen")
+        except NoAltScreen:
+            pass
+        # (c) forced terminal: set_window_title returns True (the
+        #     ESC]0;title BEL bytes are swallowed by the dumb-terminal
+        #     guard, so nothing is expected in the sink).
+        sink2 = io.StringIO()
+        c2 = Console(file=sink2, width=60, record=True, legacy_windows=False,
+                     force_terminal=True, no_color=True)
+        assert c2.set_window_title("Rich") is True
+        # (d) screen() context: is_alt_screen toggles; update_screen writes
+        #     a whole-screen ScreenUpdate at 0,0; update_screen_lines with an
+        #     x/y offset. (Alt-screen enter/exit bytes are dumb-swallowed;
+        #     the ScreenUpdate cursor-moves are not.)
+        sink3 = io.StringIO()
+        c3 = Console(file=sink3, width=20, height=5, record=True,
+                     legacy_windows=False, force_terminal=True, no_color=True)
+        assert not c3.is_alt_screen
+        with c3.screen():
+            assert c3.is_alt_screen
+            c3.update_screen(Text("hi"))
+            c3.update_screen_lines(
+                c3.render_lines(Text("lo"), options=c3.options), 2, 1)
+        assert not c3.is_alt_screen
+        # (e) set_live / clear_live stack: first push is topmost, second is
+        #     not; popping both.
+        live1 = Live("", console=c)
+        assert c.set_live(live1) is True
+        live2 = Live("", console=c)
+        assert c.set_live(live2) is False
+        c.clear_live()
+        c.clear_live()
+        return sink.getvalue() + sink2.getvalue() + sink3.getvalue()
     elif test_name == "spinner_registry":
         # Spinner registry: frame selection math (start_time fix on first
         # render -> frame 0; second render at a known delta), ctor speed,

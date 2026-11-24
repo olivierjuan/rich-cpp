@@ -493,20 +493,19 @@ std::string Capture::get() const {
 ScreenContext::ScreenContext(Console& c, bool hide_cursor, std::string style)
     : console_(&c), screen_{{}, std::move(style), false},
       hide_cursor_(hide_cursor), changed_(false) {
-    // Python ScreenContext.__enter__ -> set_alt_screen(True) + show_cursor:
-    // control codes reach the stream only for a real terminal (and are
-    // recorded, like any print — Console::control routes through emit).
-    if (console_->is_terminal() && !console_->legacy_windows() &&
-        !console_->is_dumb_terminal()) {
-        console_->control(Control::alt_screen(true));
-        changed_ = true;
-        if (hide_cursor_) console_->control(Control::show_cursor(false));
-    }
+    // Python ScreenContext.__enter__ -> set_alt_screen(True) + show_cursor.
+    // The alt-screen bytes only reach a real terminal (and are recorded, like
+    // any print — Console::control routes through emit; a dumb terminal
+    // swallows them but the console's alt-screen flag is still set, matching
+    // Python).
+    changed_ = console_->set_alt_screen(true);
+    if (changed_ && hide_cursor_)
+        console_->control(Control::show_cursor(false));
 }
 
 ScreenContext::~ScreenContext() {
     if (console_ && changed_) {
-        console_->control(Control::alt_screen(false));
+        console_->set_alt_screen(false);
         if (hide_cursor_) console_->control(Control::show_cursor(true));
     }
 }
@@ -664,6 +663,73 @@ void Console::pop_render_hook() {
     if (render_hooks_.empty())
         throw std::out_of_range("pop_render_hook: no render hooks");
     render_hooks_.pop_back();
+}
+
+bool Console::set_alt_screen(bool enable) {
+    // Python: is_terminal and not legacy_windows -> control(alt_screen),
+    // flag set, changed=True — even when the dumb-terminal guard inside
+    // control() swallows the bytes.
+    if (!is_terminal() || legacy_windows()) return false;
+    control(Control::alt_screen(enable));
+    is_alt_screen_ = enable;
+    return true;
+}
+
+bool Console::set_live(live::Live& live) {
+    live_stack_.push_back(&live);
+    return live_stack_.size() == 1;
+}
+
+void Console::clear_live() {
+    if (live_stack_.empty()) throw std::out_of_range("clear_live: no live");
+    live_stack_.pop_back();
+}
+
+bool Console::set_window_title(const std::string& title) {
+    if (!is_terminal()) return false;
+    control(Control::title(title));
+    return true;
+}
+
+void Console::update_screen(const AnyRenderable& renderable,
+                            std::optional<Region> region,
+                            const std::optional<Options>& options) {
+    // Python errors.NoAltScreen.
+    if (!is_alt_screen_)
+        throw std::runtime_error("Alt screen must be enabled to call update_screen");
+    Options ro;
+    if (options) {
+        ro = *options;
+    } else {
+        ro.width = (options_.width > 0) ? options_.width : detect_terminal_width();
+        ro.height = options_.height;
+    }
+    int x = 0, y = 0;
+    if (!region) {
+        // Python: update_dimensions(max_width, height or self.height).
+        if (ro.height == 0)
+            ro.height = options_.height > 0 ? options_.height : 25;
+    } else {
+        x = region->x;
+        y = region->y;
+        ro.width = static_cast<size_t>(region->width);
+        ro.height = static_cast<size_t>(region->height);
+    }
+    // Python render_lines defaults: pad=True, new_lines=False.
+    auto lines = render_lines({renderable}, ro, nullptr, /*pad=*/true);
+    update_screen_lines(lines, x, y);
+}
+
+void Console::update_screen_lines(const std::vector<std::vector<Segment>>& lines,
+                                  int x, int y) {
+    if (!is_alt_screen_)
+        throw std::runtime_error("Alt screen must be enabled to call update_screen");
+    ScreenUpdate su{lines, x, y};
+    // Python: segments = self.render(screen_update); _buffer.extend(segments);
+    // _check_buffer() — C++ emit_segments is the same write+record path.
+    Options ro{.width = (options_.width > 0) ? options_.width
+                                            : detect_terminal_width()};
+    emit_segments(render_item(su, *this, ro));
 }
 
 namespace {
