@@ -1410,9 +1410,53 @@ def generate_python_oracle(test_name: str) -> str:
             prog8.stop()
         finally:
             os.environ["TERM"] = saved_term
+        # (k) text-mode reader (mode "r"): TextIOWrapper newline conversion
+        # (\r\n, \r, \n -> \n); the task advances with RAW bytes (11, not
+        # the 10 converted chars). Surface: name, NO mode (AttributeError),
+        # isatty/readable/seekable/writable, fileno works.
+        data_t = b"a\r\nb\rc\nd\re\n"
+        tmp2 = os.path.join(tempfile.gettempdir(),
+                            "richcpp_prog_text_oracle.txt")
+        with open(tmp2, "wb") as fh:
+            fh.write(data_t)
+        rt = prog.open(tmp2, mode="r")
+        assert rt.name == tmp2
+        try:
+            rt.mode
+            raise AssertionError("expected AttributeError")
+        except AttributeError:
+            pass
+        assert rt.isatty() is False
+        assert rt.readable() is True and rt.seekable() is True
+        assert rt.writable() is False
+        assert isinstance(rt.fileno(), int)
+        line_t = rt.readline()
+        chunk_t = rt.read(5)
+        rest_t = rt.read()
+        rt.close()
+        assert line_t == "a\n" and chunk_t == "b\nc\nd" and rest_t == "\ne\n"
+        assert prog.tasks[2].completed == 11.0
+        # (l) binary reader surface (mode "rb"): name/mode/fileno,
+        # isatty/readable/seekable/writable, tell/seek (fd value itself is
+        # not printed — it is environment-dependent).
+        rb = prog.open(tmp2, mode="rb")
+        assert rb.name == tmp2 and rb.mode == "rb"
+        assert rb.isatty() is False
+        assert rb.readable() is True and rb.seekable() is True
+        assert rb.writable() is False
+        assert isinstance(rb.fileno(), int)
+        pos0 = rb.tell()
+        rb.read(3)
+        pos1 = rb.tell()
+        rb.seek(2)
+        pos2 = rb.tell()
+        rb.close()
+        os.unlink(tmp2)
+        c.print(prog)
+        out_kl = f"k:{line_t!r},{chunk_t!r},{rest_t!r};l:{pos0},{pos1},{pos2}"
         return (sink2.getvalue() + sink3.getvalue() + sink4.getvalue()
                 + sink5.getvalue() + sink6.getvalue() + sink7.getvalue()
-                + sink8.getvalue())
+                + sink8.getvalue() + out_kl)
     elif test_name == "render_hooks":
         # Console render hooks: push_render_hook/pop_render_hook stack;
         # every print passes its renderable list through the hooks in push
@@ -1862,6 +1906,43 @@ def generate_python_oracle(test_name: str) -> str:
             padding=(0, 2),
         ))
         return c.export_text()
+    elif test_name == "no_color_env":
+        # NO_COLOR env vs explicit no_color option (rich.console L725-728):
+        # self.no_color = no_color if no_color is not None
+        #                 else self._environ.get("NO_COLOR", "") != ""
+        # — an empty NO_COLOR keeps color ON; an explicit option always wins.
+        # An explicit 256-color system + force_terminal makes the SGR
+        # deterministic on any host.
+        import os
+        saved = os.environ.get("NO_COLOR")
+
+        def emit(no_color_kw=None):
+            s = io.StringIO()
+            kw = {}
+            if no_color_kw is not None:
+                kw["no_color"] = no_color_kw
+            cc = Console(file=s, width=20, force_terminal=True,
+                         color_system="256", legacy_windows=False, **kw)
+            cc.print("[color(196)]a[/]")
+            return s.getvalue()
+
+        out = ""
+        try:
+            os.environ["NO_COLOR"] = "1"
+            out += "a:" + emit()  # env set -> plain
+            del os.environ["NO_COLOR"]
+            out += "b:" + emit()  # env unset -> SGR
+            os.environ["NO_COLOR"] = ""
+            out += "c:" + emit()  # empty env -> SGR ("" != "" is False)
+            out += "e:" + emit(no_color_kw=False)  # explicit False wins
+            del os.environ["NO_COLOR"]
+            out += "d:" + emit(no_color_kw=True)  # explicit True wins
+        finally:
+            if saved is None:
+                os.environ.pop("NO_COLOR", None)
+            else:
+                os.environ["NO_COLOR"] = saved
+        return out
     return c.export_text()
 
 def main():

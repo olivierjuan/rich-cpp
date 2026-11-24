@@ -66,6 +66,7 @@ TEST_CASES = [
     "progress_open",
     "render_hooks",
     "env_size",
+    "no_color_env",
     "console_live",
     "pager_basic",
     "spinner_registry",

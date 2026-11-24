@@ -31,6 +31,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ios>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #include <cstdio>
 #include <cstdint>
 #include <deque>
@@ -1050,9 +1058,11 @@ public:
     // Python Progress.open: open `path` read-only; mode must normalize to
     // "rb", "rt" or "r" (Python: sorted characters); total defaults to the
     // file size; the returned reader OWNS the stream (close_handle=True).
-    // Divergence: text modes ("r"/"rt") return the same binary reader
-    // (bytes are UTF-8 pass-through; Python wraps in TextIOWrapper);
-    // buffering/encoding/errors/newline are not ported. Defined after
+    // "rb" returns the raw reader (name/mode/fileno per Python _Reader);
+    // "r"/"rt" switch the read path to TextIOWrapper newline=None
+    // conversion (\r\n, \r, \n -> \n, held trailing \r across chunk reads)
+    // while the task still advances with RAW bytes — matching Python, whose
+    // TextIOWrapper reads the _Reader in raw chunks. Defined after
     // ProgressReader.
     ProgressReader open(const std::string& path, std::string mode = "r",
                         std::optional<double> total = std::nullopt,
@@ -1159,25 +1169,44 @@ inline size_t Progress::frame_height() const {
 
 // ── rich.progress._Reader ────────────────────────────────────────────────────
 
-// A binary reader that advances a Progress task on every read (Python
-// _Reader). `own` mirrors close_handle: Progress::open owns the stream
-// (destroyed on close); Progress::wrap_file borrows the caller's stream
-// (never destroyed). read/readline/seek advance the task with the
-// Progress's injected clock.
+// A reader that advances a Progress task on every read (Python _Reader).
+// `own` mirrors close_handle: Progress::open owns the stream (destroyed on
+// close); Progress::wrap_file borrows the caller's stream (never destroyed).
+// read/readline/seek advance the task with the Progress's injected clock.
+//
+// Python open(mode) returns the raw _Reader for "rb" and wraps it in
+// io.TextIOWrapper(reader, encoding, errors, newline=None) for "r"/"rt" —
+// newline=None converts \r\n, \r and \n all to \n. The C++ reader is the
+// same duck-typed surface either way: `text_` switches the read path to the
+// conversion engine (the task always advances with RAW bytes — Python's
+// _Reader advances per raw chunk beneath the TextIOWrapper).
+//
+// Surface parity (verified against Python 15.0.0):
+//   open() reader:  name = path, mode = "rb" (binary only — TextIOWrapper
+//                   has no `mode` attribute → AttributeError), isatty False,
+//                   readable/seekable True, writable False, fileno = fd.
+//   wrap_file:      name/mode raise (Python AttributeError — the C++
+//                   streambuf carries no metadata; documented divergence),
+//                   fileno raises (Python io.UnsupportedOperation).
 class ProgressReader {
 public:
     ProgressReader(std::shared_ptr<std::streambuf> buf, Progress* progress,
-                   TaskId task, bool own)
-        : buf_(std::move(buf)), progress_(progress), task_(task), own_(own) {}
+                   TaskId task, bool own, std::string name = "",
+                   bool text = false, long long fd = -1)
+        : buf_(std::move(buf)), progress_(progress), task_(task), own_(own),
+          name_(std::move(name)), text_(text), fd_(fd) {}
     ~ProgressReader() { close(); }
 
     ProgressReader(const ProgressReader&) = delete;
     ProgressReader& operator=(const ProgressReader&) = delete;
     ProgressReader(ProgressReader&& o) noexcept
         : buf_(std::move(o.buf_)), progress_(o.progress_), task_(o.task_),
-          own_(o.own_), closed_(o.closed_) {
+          own_(o.own_), closed_(o.closed_), name_(std::move(o.name_)),
+          text_(o.text_), fd_(o.fd_), pending_(std::move(o.pending_)),
+          held_cr_(o.held_cr_) {
         o.own_ = false;
         o.closed_ = true;
+        o.fd_ = -1;
     }
     ProgressReader& operator=(ProgressReader&& o) noexcept {
         if (this != &o) {
@@ -1187,16 +1216,51 @@ public:
             task_ = o.task_;
             own_ = o.own_;
             closed_ = o.closed_;
+            name_ = std::move(o.name_);
+            text_ = o.text_;
+            fd_ = o.fd_;
+            pending_ = std::move(o.pending_);
+            held_cr_ = o.held_cr_;
             o.own_ = false;
             o.closed_ = true;
+            o.fd_ = -1;
         }
         return *this;
     }
 
+    // ── Python _Reader / TextIOWrapper surface ──────────────────────────────
+    // Python .name — the open file path (TextIOWrapper proxies it). The
+    // wrap_file reader has no name (Python AttributeError).
+    std::string name() const {
+        if (name_.empty()) throw std::ios_base::failure("no name");
+        return name_;
+    }
+    // Python _Reader.mode = "rb". TextIOWrapper has no mode attribute
+    // (AttributeError) — the wrap_file reader has one either.
+    std::string mode() const {
+        if (text_ || name_.empty()) throw std::ios_base::failure("no mode");
+        return "rb";
+    }
+    // Python fileno() — the underlying file descriptor; wrap_file streams
+    // have none (Python io.UnsupportedOperation).
+    long long fileno() const {
+        if (fd_ < 0) throw std::ios_base::failure("fileno");
+        return fd_;
+    }
+    bool isatty() const { return false; }
+    bool readable() const { return true; }
+    bool seekable() const { return true; }
+    bool writable() const { return false; }
+
     // Python read(size=-1): up to `n` bytes (-1 = all), then advance.
+    // Text mode: `n` characters after newline conversion.
     std::string read(std::streamsize n = -1) {
         std::string out;
         if (closed_ || !buf_) return out;
+        if (text_) {
+            convert(n < 0 ? SIZE_MAX : static_cast<size_t>(n), out);
+            return out;
+        }
         for (;;) {
             const std::streamsize want =
                 (n < 0) ? static_cast<std::streamsize>(kChunk) : (n >= 0
@@ -1220,9 +1284,27 @@ public:
     }
 
     // Python readline(): one line including its trailing '\n' ("" at EOF).
+    // Text mode: the line ends at the first converted '\n'.
     std::string readline() {
         std::string line;
         if (closed_ || !buf_) return line;
+        if (text_) {
+            for (;;) {
+                std::string tmp;
+                const bool more = convert(kChunk, tmp);
+                line += std::move(tmp);
+                const auto nl = line.find('\n');
+                if (nl != std::string::npos) {
+                    // re-insert the converted text after the newline
+                    // (it precedes any raw tail still in pending_)
+                    const std::string tail = line.substr(nl + 1);
+                    line.resize(nl + 1);
+                    pending_ = tail + pending_;
+                    return line;
+                }
+                if (!more) return line;  // EOF without a newline
+            }
+        }
         for (;;) {
             const int ch = buf_->sbumpc();
             if (ch == std::char_traits<char>::eof()) break;
@@ -1239,6 +1321,20 @@ public:
     std::vector<std::string> readlines() {
         std::vector<std::string> lines;
         if (closed_ || !buf_) return lines;
+        if (text_) {
+            const std::string all = read(-1);
+            size_t start = 0;
+            while (start < all.size()) {
+                const auto nl = all.find('\n', start);
+                if (nl == std::string::npos) {
+                    lines.push_back(all.substr(start));
+                    break;
+                }
+                lines.push_back(all.substr(start, nl + 1 - start));
+                start = nl + 1;
+            }
+            return lines;
+        }
         size_t total = 0;
         for (;;) {
             std::string line;
@@ -1277,10 +1373,19 @@ public:
 
     bool closed() const { return closed_; }
     // Python close(): mark closed; destroy the stream only when owned
-    // (close_handle=True, i.e. Progress::open).
+    // (close_handle=True, i.e. Progress::open); the separate fileno() fd is
+    // closed either way (Python closes the handle beneath the wrapper).
     void close() {
         if (closed_) return;
         closed_ = true;
+        if (fd_ >= 0) {
+#ifdef _WIN32
+            _close(static_cast<int>(fd_));
+#else
+            ::close(static_cast<int>(fd_));
+#endif
+            fd_ = -1;
+        }
         if (own_) buf_ = nullptr;
     }
 
@@ -1290,12 +1395,91 @@ public:
     void rebind(Progress* progress) { progress_ = progress; }
 
 private:
+    // Text-mode fill+convert (io.TextIOWrapper, newline=None): raw bytes are
+    // pulled from buf_ in kChunk reads (the task advances with RAW bytes),
+    // buffered in pending_, then converted — \r\n, \r, \n each become '\n'.
+    // A trailing lone '\r' at the end of pending_ is HELD (held_cr_): it may
+    // be the first half of a '\r\n' split across chunk reads. At EOF the
+    // held '\r' flushes to '\n'. `out` is filled up to `need` characters
+    // (unconsumed converted chars are re-inserted at the front of pending_ —
+    // conversion is idempotent on already-converted text); returns false
+    // when the stream is exhausted.
+    bool convert(size_t need, std::string& out) {
+        for (;;) {
+            size_t pos = 0;
+            for (;;) {
+                if (out.size() >= need) break;
+                if (held_cr_) {
+                    // A held trailing '\r' decides now that the next raw byte
+                    // is known: it becomes '\n' either way; a following '\n'
+                    // (second half of a split '\r\n') is consumed silently.
+                    out.push_back('\n');
+                    held_cr_ = false;
+                    if (pos < pending_.size() && pending_[0] == '\n')
+                        pos += 1;
+                    continue;
+                }
+                if (pos >= pending_.size()) break;
+                const char c = pending_[pos];
+                if (c == '\r') {
+                    if (pos + 1 < pending_.size() && pending_[pos + 1] == '\n') {
+                        out.push_back('\n');
+                        pos += 2;
+                    } else if (pos + 1 == pending_.size()) {
+                        pending_.erase(pos);  // hold the lone '\r'
+                        held_cr_ = true;
+                        break;
+                    } else {
+                        out.push_back('\n');
+                        pos += 1;
+                    }
+                } else {
+                    out.push_back(c);
+                    pos += 1;
+                }
+            }
+            if (out.size() >= need) {
+                // out holds the converted [0,pos) plus the unconverted tail
+                // still in pending_[pos:]; re-insert any converted overflow
+                // AHEAD of the tail to preserve order.
+                std::string tail = pending_.substr(pos);
+                if (out.size() > need) {
+                    const std::string overflow = out.substr(need);
+                    out.resize(need);
+                    pending_ = overflow + tail;
+                } else {
+                    pending_ = std::move(tail);
+                }
+                return true;
+            }
+            // need more raw bytes
+            char chunk[kChunk];
+            const auto r = buf_->sgetn(chunk, static_cast<std::streamsize>(kChunk));
+            if (r <= 0) {
+                if (held_cr_) {  // EOF: flush the held '\r'
+                    out.push_back('\n');
+                    held_cr_ = false;
+                }
+                pending_.erase(0, pending_.size());
+                return false;
+            }
+            progress_->advance(task_, static_cast<double>(r), progress_->now());
+            pending_.erase(0, pos);
+            pending_.append(chunk, static_cast<size_t>(r));
+        }
+    }
+
     static constexpr int kChunk = 4096;
     std::shared_ptr<std::streambuf> buf_;
     Progress* progress_;
     TaskId task_;
     bool own_;
     bool closed_{false};
+    std::string name_;
+    bool text_{false};
+    long long fd_{-1};
+    std::string pending_;
+    bool held_cr_{false};
 };
 
 inline ProgressReader Progress::wrap_file(std::shared_ptr<std::streambuf> file,
@@ -1347,7 +1531,18 @@ inline ProgressReader Progress::open(const std::string& path, std::string mode,
     } else {
         tid = add_task(description, total, 0.0, true, true, now());
     }
-    return ProgressReader(std::move(buf), this, tid, true);
+    // Python open(): the reader is built on a real OS file handle, so the
+    // _Reader surface (name/mode/fileno) works — open a second fd (the
+    // filebuf keeps the stream open; this one backs fileno() and is closed
+    // in ProgressReader::close).
+    long long fd = -1;
+#ifdef _WIN32
+    fd = _open(path.c_str(), _O_RDONLY);
+#else
+    fd = ::open(path.c_str(), O_RDONLY);
+#endif
+    return ProgressReader(std::move(buf), this, tid, true, path,
+                          m != "br", fd);
 }
 
 // ── rich.progress._ReadContext ───────────────────────────────────────────────

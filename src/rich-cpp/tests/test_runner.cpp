@@ -2101,11 +2101,83 @@ int main(int argc, char* argv[]) {
             }
             set_env("TERM", saved_term.c_str());
         }
+        // (k) text-mode reader (mode "r"): TextIOWrapper newline conversion
+        // (\r\n, \r, \n -> \n); the task advances with RAW bytes (11, not
+        // the 10 converted chars). Surface: name, no mode (failure =
+        // Python AttributeError), isatty/readable/seekable/writable,
+        // fileno works. (l) binary reader surface (mode "rb"): name/mode/
+        // fileno, isatty/readable/seekable/writable, tell/seek — the fd
+        // value itself is not printed (environment-dependent).
+        std::string out_kl;
+        {
+            auto py_repr = [](const std::string& s) {
+                std::string r = "'";
+                for (char ch : s) {
+                    if (ch == '\n')
+                        r += "\\n";
+                    else if (ch == '\r')
+                        r += "\\r";
+                    else if (ch == '\'')
+                        r += "\\'";
+                    else
+                        r.push_back(ch);
+                }
+                r += "'";
+                return r;
+            };
+            const std::string data_t = "a\r\nb\rc\nd\re\n";
+            const std::filesystem::path tmp2 = std::filesystem::temp_directory_path() /
+                                               "richcpp_prog_text_oracle.txt";
+            {
+                std::ofstream of(tmp2, std::ios::binary);
+                of << data_t;
+            }
+            auto rt = prog.open(tmp2.string(), "r");
+            auto nm = rt.name();
+            assert(nm == tmp2.string());
+            bool no_mode = false;
+            try {
+                rt.mode();
+            } catch (const std::ios_base::failure&) {
+                no_mode = true;
+            }
+            assert(no_mode);
+            assert(!rt.isatty() && rt.readable() && rt.seekable() &&
+                   !rt.writable());
+            auto fno = rt.fileno();
+            assert(fno >= 0);
+            auto line_t = rt.readline();
+            auto chunk_t = rt.read(5);
+            auto rest_t = rt.read();
+            rt.close();
+            assert(line_t == "a\n" && chunk_t == "b\nc\nd" &&
+                   rest_t == "\ne\n");
+            auto rb = prog.open(tmp2.string(), "rb");
+            auto nm2 = rb.name();
+            auto md = rb.mode();
+            assert(nm2 == tmp2.string() && md == "rb");
+            assert(!rb.isatty() && rb.readable() && rb.seekable() &&
+                   !rb.writable());
+            auto fno2 = rb.fileno();
+            assert(fno2 >= 0);
+            auto pos0 = rb.tell();
+            auto rd = rb.read(3);
+            (void)rd;
+            auto pos1 = rb.tell();
+            rb.seek(2);
+            auto pos2 = rb.tell();
+            rb.close();
+            std::filesystem::remove(tmp2);
+            p_console.print(rich::AnyRenderable(prog));
+            out_kl = "k:" + py_repr(line_t) + "," + py_repr(chunk_t) +
+                     "," + py_repr(rest_t) + ";l:" + std::to_string(pos0) +
+                     "," + std::to_string(pos1) + "," + std::to_string(pos2);
+        }
         // Python oracle: sink2 (recorded) + sink3 (raw, case d) +
         // sink4 (raw, case e) + sink5 (raw, case g) + sink6 (raw, case h)
-        // + sink7 (raw, case i) + sink8 (raw, case j).
+        // + sink7 (raw, case i) + sink8 (raw, case j) + out_kl.
         std::cout << p_console.export_text() << d_out << e_out << g_out
-                  << h_out << i_out << j_out;
+                  << h_out << i_out << j_out << out_kl;
         return 0;
     } else if (test_name == "render_hooks") {
         // Console render hooks — mirrors the Python oracle: push/pop stack,
@@ -2214,6 +2286,42 @@ int main(int argc, char* argv[]) {
         for (const auto& [k, v] : saved) set_env(k.c_str(), v.c_str());
         for (const char* k : {"COLUMNS", "LINES"}) unset_env(k);
         std::cout << oss.str();
+        return 0;
+    } else if (test_name == "no_color_env") {
+        // NO_COLOR env vs the explicit no_color option (rich.console
+        // L725-728): no_color = no_color if no_color is not None else
+        // environ.get("NO_COLOR", "") != "" — an empty NO_COLOR keeps color
+        // ON; an explicit option always wins. An explicit 256-color system
+        // + force_terminal makes the SGR deterministic on any host.
+        const std::string saved_nc(
+            std::getenv("NO_COLOR") ? std::getenv("NO_COLOR") : "");
+        const bool nc_set = std::getenv("NO_COLOR") != nullptr;
+        auto emit = [](std::optional<bool> no_color) {
+            rich::ConsoleOptions o{.width = 20, .record = false,
+                                   .legacy_windows = false,
+                                   .force_terminal = true,
+                                   .color_system = rich::ColorSystem::EightBit,
+                                   .no_color = no_color};
+            std::ostringstream oss;
+            rich::Console c(oss, o);
+            c.print(std::string_view("[color(196)]a[/]"));
+            return oss.str();
+        };
+        std::string out;
+        set_env("NO_COLOR", "1");
+        out += "a:" + emit(std::nullopt);  // env set -> plain
+        unset_env("NO_COLOR");
+        out += "b:" + emit(std::nullopt);  // env unset -> SGR
+        set_env("NO_COLOR", "");
+        out += "c:" + emit(std::nullopt);  // empty env -> SGR ("" != "" is False)
+        out += "e:" + emit(false);         // explicit False wins
+        unset_env("NO_COLOR");
+        out += "d:" + emit(true);          // explicit True wins
+        if (nc_set)
+            set_env("NO_COLOR", saved_nc.c_str());
+        else
+            unset_env("NO_COLOR");
+        std::cout << out;
         return 0;
     } else if (test_name == "console_live") {
         // Console-managed live API — mirrors the Python oracle:
