@@ -641,9 +641,29 @@ void Console::print(const AnyRenderable& ar) {
     // Segment.split_and_crop_lines(width, pad=False); each '\n' becomes a
     // standalone style=None segment, over-wide lines crop at cell boundaries.
     // (Renderables carry their own trailing newline, cf. Text end="\n".)
-    auto segments = ar.print_render(*this, opt);
-    auto out = split_and_crop_lines(std::move(segments), active_w);
-    emit_segments(out);
+    // Python print(): the collected renderable list then passes through each
+    // render hook in push order (render_hooks = self._render_hooks[:] —
+    // snapshot taken at call time), and every surviving renderable is
+    // rendered (a hook may replace, duplicate, or drop renderables).
+    auto renderables = std::vector<AnyRenderable>{ar};
+    for (const auto& hook : render_hooks_)
+        renderables = hook->process_renderables(renderables);
+    for (const auto& r : renderables) {
+        auto segments = r.print_render(*this, opt);
+        auto out = split_and_crop_lines(std::move(segments), active_w);
+        emit_segments(out);
+    }
+}
+
+void Console::push_render_hook(std::shared_ptr<RenderHook> hook) {
+    render_hooks_.push_back(std::move(hook));
+}
+
+void Console::pop_render_hook() {
+    // Python list.pop() raises IndexError on an empty stack.
+    if (render_hooks_.empty())
+        throw std::out_of_range("pop_render_hook: no render hooks");
+    render_hooks_.pop_back();
 }
 
 namespace {

@@ -308,6 +308,18 @@ private:
     Console* console_;
 };
 
+// Python rich.console.RenderHook: a hook into the render process. Pushed
+// via Console::push_render_hook; every print/log takes a snapshot of the
+// hook stack and passes its renderable list through each hook (in order)
+// before rendering — hooks may replace, duplicate, or drop renderables
+// (Python Live uses this for in-place re-rendering).
+class RICH_EXPORT RenderHook {
+public:
+    virtual ~RenderHook() = default;
+    virtual std::vector<AnyRenderable> process_renderables(
+        const std::vector<AnyRenderable>& renderables) = 0;
+};
+
 // Forward declarations (defined below Console, used as its return types).
 class Capture;
 class ScreenContext;
@@ -321,6 +333,12 @@ public:
     void print(const AnyRenderable& ar);
     void print(std::string_view markup_text);
     void rule(std::string_view title = "");
+    // Python Console.push_render_hook: append a hook to the stack (print/log
+    // apply hooks in push order; the snapshot is taken at call time, so a
+    // hook pushed mid-render does not affect the in-flight render).
+    void push_render_hook(std::shared_ptr<RenderHook> hook);
+    // Python Console.pop_render_hook: remove the last pushed hook.
+    void pop_render_hook();
     // Python Console.log: [time] message [path:line] grid row. Time column
     // styled log.time (dim cyan), path styled log.path (dim), message
     // overflow=fold at the available width; repeated times are blanked.
@@ -430,6 +448,9 @@ private:
     // Python Console._thread_locals.theme_stack: base entry = Theme()
     // (DEFAULT_STYLES); push_theme appends merged entries, get reads the top.
     std::vector<std::map<std::string, Style>> theme_stack_;
+    // Python Console._render_hooks: stack of render hooks (shared_ptr so
+    // hooks may be held by the console and the caller).
+    std::vector<std::shared_ptr<RenderHook>> render_hooks_;
     bool capturing_{false};
     std::string capture_buffer_;
 };

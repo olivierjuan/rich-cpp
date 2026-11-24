@@ -64,6 +64,7 @@ TEST_CASES = [
     "columns_extras",
     "progress_extras",
     "progress_open",
+    "render_hooks",
     "spinner_registry",
     "live_extras",
     "pretty_sgr",

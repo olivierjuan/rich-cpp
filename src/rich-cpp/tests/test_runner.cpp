@@ -2000,6 +2000,56 @@ int main(int argc, char* argv[]) {
         // sink4 (raw, case e).
         std::cout << p_console.export_text() << d_out << e_out;
         return 0;
+    } else if (test_name == "render_hooks") {
+        // Console render hooks — mirrors the Python oracle: push/pop stack,
+        // per-print snapshot, hooks applied in push order (replace,
+        // duplicate, drop), pop restores previous behavior.
+        std::ostringstream oss;
+        rich::ConsoleOptions opts{.width = 60, .record = true,
+                                  .legacy_windows = false, .no_color = true};
+        rich::Console con(oss, opts);
+        struct PrefixHook : rich::RenderHook {
+            std::vector<rich::AnyRenderable> process_renderables(
+                const std::vector<rich::AnyRenderable>& rs) override {
+                std::vector<rich::AnyRenderable> out;
+                out.reserve(rs.size() * 2);
+                for (const auto& r : rs) {
+                    out.push_back(
+                        rich::AnyRenderable(rich::Text{std::string("A>"), {}}));
+                    out.push_back(r);
+                }
+                return out;
+            }
+        };
+        struct DupHook : rich::RenderHook {
+            std::vector<rich::AnyRenderable> process_renderables(
+                const std::vector<rich::AnyRenderable>& rs) override {
+                std::vector<rich::AnyRenderable> out = rs;  // rs + rs
+                out.insert(out.end(), rs.begin(), rs.end());
+                return out;
+            }
+        };
+        struct DropHook : rich::RenderHook {
+            std::vector<rich::AnyRenderable> process_renderables(
+                const std::vector<rich::AnyRenderable>&) override {
+                return {};
+            }
+        };
+        con.print("plain");
+        con.push_render_hook(std::make_shared<PrefixHook>());
+        con.print("hello");
+        con.push_render_hook(std::make_shared<DupHook>());
+        con.print("dup");
+        con.pop_render_hook();
+        con.print("again");
+        con.pop_render_hook();
+        con.print("final");
+        con.push_render_hook(std::make_shared<DropHook>());
+        con.print("invisible");
+        con.pop_render_hook();
+        con.print("end");
+        std::cout << con.export_text();
+        return 0;
     } else if (test_name == "spinner_registry") {
         // Spinner registry: frame selection math, ctor speed, attached text,
         // deferred speed update, custom frames/interval — mirrors the Python

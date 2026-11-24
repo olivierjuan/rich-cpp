@@ -1347,6 +1347,47 @@ def generate_python_oracle(test_name: str) -> str:
         except ValueError:
             pass
         return sink2.getvalue() + sink3.getvalue() + sink4.getvalue()
+    elif test_name == "render_hooks":
+        # Console render hooks: push_render_hook/pop_render_hook stack;
+        # every print passes its renderable list through the hooks in push
+        # order — replace, duplicate, and drop semantics; popping restores
+        # the previous behavior. (Console/Text come from the module imports.)
+        from rich.console import RenderHook
+
+        sink = io.StringIO()
+        c = Console(file=sink, width=60, record=True, legacy_windows=False,
+                    no_color=True)
+
+        class PrefixHook(RenderHook):
+            def process_renderables(self, rs):
+                out = []
+                for r in rs:
+                    out.append(Text("A>"))
+                    out.append(r)
+                return out
+
+        class DupHook(RenderHook):
+            def process_renderables(self, rs):
+                return rs + rs
+
+        class DropHook(RenderHook):
+            def process_renderables(self, rs):
+                return []
+
+        c.print("plain")
+        c.push_render_hook(PrefixHook())
+        c.print("hello")
+        c.push_render_hook(DupHook())
+        c.print("dup")
+        c.pop_render_hook()
+        c.print("again")
+        c.pop_render_hook()
+        c.print("final")
+        c.push_render_hook(DropHook())
+        c.print("invisible")
+        c.pop_render_hook()
+        c.print("end")
+        return sink.getvalue()
     elif test_name == "spinner_registry":
         # Spinner registry: frame selection math (start_time fix on first
         # render -> frame 0; second render at a known delta), ctor speed,
