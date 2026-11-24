@@ -66,6 +66,7 @@ TEST_CASES = [
     "progress_open",
     "render_hooks",
     "console_live",
+    "pager_basic",
     "spinner_registry",
     "live_extras",
     "pretty_sgr",

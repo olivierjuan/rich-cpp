@@ -2127,6 +2127,41 @@ int main(int argc, char* argv[]) {
         con.clear_live();
         std::cout << oss.str() << oss2.str() << oss3.str();
         return 0;
+    } else if (test_name == "pager_basic") {
+        // Console.pager context — mirrors the Python oracle: prints are
+        // diverted from the stream (and not recorded) to the pager; the
+        // custom Pager receives the rendered content at exit; the
+        // styles/links flags (no-op for a no-color console).
+        struct RecPager : rich::pager::Pager {
+            std::vector<std::string> shown;
+            void show(const std::string& content) override {
+                shown.push_back(content);
+            }
+        };
+        std::ostringstream oss;
+        rich::ConsoleOptions opts{.width = 40, .record = true,
+                                  .legacy_windows = false, .no_color = true};
+        rich::Console con(oss, opts);
+        RecPager p1;
+        {
+            auto ctx = con.pager(&p1);
+            con.print("page one");
+            con.print("page two");
+        }
+        RecPager p2;
+        {
+            auto ctx = con.pager(&p2, /*styles=*/true, /*links=*/true);
+            con.print("kept");
+        }
+        // The stream receives nothing; each pager gets one show; nothing is
+        // recorded while paged.
+        assert(oss.str().empty());
+        assert(p1.shown.size() == 1);
+        assert(p2.shown.size() == 1);
+        std::string rec = con.export_text();
+        assert(rec.empty());
+        std::cout << "A>" << p1.shown[0] << "B>" << p2.shown[0];
+        return 0;
     } else if (test_name == "spinner_registry") {
         // Spinner registry: frame selection math, ctor speed, attached text,
         // deferred speed update, custom frames/interval — mirrors the Python

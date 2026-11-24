@@ -18,6 +18,7 @@
 #  endif
 #  include <windows.h>
 #  include <io.h>
+#  include <process.h>  // popen/pclose (SystemPager)
 #else
 #  include <unistd.h>
 #  include <sys/ioctl.h>
@@ -488,6 +489,96 @@ std::string Capture::get() const {
         ended_ = true;
     }
     return result_;
+}
+
+namespace {
+// Console.pager content stripping: SGR in exactly the form style_sgr emits
+// (ESC [ <digits/;> m), OSC-8 in exactly the form link_osc_begin/end emits
+// (ESC ] 8 ; ... ESC \). Python strips the style/link metadata from segments
+// before rendering; C++ strips the rendered sequences from the captured
+// bytes (a literal ESC sequence inside user text would also be stripped —
+// documented edge).
+std::string strip_pager_sequences(const std::string& in, bool strip_sgr,
+                                  bool strip_osc) {
+    std::string out;
+    out.reserve(in.size());
+    size_t i = 0;
+    while (i < in.size()) {
+        if (in[i] == '\x1b' && i + 1 < in.size()) {
+            size_t end = in.size();
+            bool sgr = false;
+            bool osc = false;
+            if (in[i + 1] == '[') {
+                size_t j = i + 2;
+                while (j < in.size() &&
+                       (std::isdigit(static_cast<unsigned char>(in[j])) ||
+                        in[j] == ';'))
+                    ++j;
+                if (j < in.size() && in[j] == 'm') {
+                    end = j + 1;
+                    sgr = true;
+                }
+            } else if (in[i + 1] == ']' && i + 3 < in.size() &&
+                       in[i + 2] == '8' && in[i + 3] == ';') {
+                const size_t j = in.find("\x1b\\", i + 4);
+                if (j != std::string::npos) {
+                    end = j + 2;
+                    osc = true;
+                }
+            }
+            if (sgr || osc) {
+                if (!((sgr && strip_sgr) || (osc && strip_osc)))
+                    out.append(in, i, end - i);
+                i = end;
+                continue;
+            }
+        }
+        out += in[i++];
+    }
+    return out;
+}
+}  // namespace
+
+void pager::SystemPager::show(const std::string& content) {
+    // Python SystemPager -> pydoc.pager: honors $PAGER, falls back to `more`;
+    // pydoc's last resort when no pager works is plain stdout.
+    const char* cmd = std::getenv("PAGER");
+    if (cmd == nullptr || cmd[0] == '\0') cmd = "more";
+#ifdef _WIN32
+    FILE* p = _popen(cmd, "w");  // MSVC: _popen/_pclose (<process.h>)
+#else
+    FILE* p = popen(cmd, "w");
+#endif
+    if (p) {
+        std::fwrite(content.data(), 1, content.size(), p);
+#ifdef _WIN32
+        _pclose(p);
+#else
+        pclose(p);
+#endif
+    } else {
+        std::fputs(content.c_str(), stdout);
+    }
+}
+
+pager::PagerContext::~PagerContext() {
+    if (console_ && !ended_) {
+        std::string content = console_->end_capture();
+        if (!styles_)
+            content = strip_pager_sequences(content, /*sgr=*/true,
+                                            /*osc=*/true);
+        else if (!links_)
+            content = strip_pager_sequences(content, /*sgr=*/false,
+                                            /*osc=*/true);
+        // Divergence: Python skips show() when the scope exits via
+        // exception; RAII cannot tell, so the content is always paged.
+        (external_ ? *external_ : system_pager_).show(content);
+        ended_ = true;
+    }
+}
+
+pager::PagerContext Console::pager(pager::Pager* p, bool styles, bool links) {
+    return pager::PagerContext(*this, p, styles, links);
 }
 
 ScreenContext::ScreenContext(Console& c, bool hide_cursor, std::string style)

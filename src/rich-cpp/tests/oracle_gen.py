@@ -1444,6 +1444,39 @@ def generate_python_oracle(test_name: str) -> str:
         c.clear_live()
         c.clear_live()
         return sink.getvalue() + sink2.getvalue() + sink3.getvalue()
+    elif test_name == "pager_basic":
+        # Console.pager context: prints are diverted from the stream (and
+        # not recorded) to the pager; a custom Pager receives the rendered
+        # content at exit; the styles/links flags control stripping (no-op
+        # for this no-color console). (Console/Text come from the module
+        # imports.)
+        from rich.pager import Pager
+
+        sink = io.StringIO()
+        c = Console(file=sink, width=40, record=True, legacy_windows=False,
+                    no_color=True)
+
+        class RecPager(Pager):
+            def __init__(self):
+                self.shown = []
+
+            def show(self, content):
+                self.shown.append(content)
+
+        p1 = RecPager()
+        with c.pager(pager=p1):
+            c.print("page one")
+            c.print("page two")
+        p2 = RecPager()
+        with c.pager(pager=p2, styles=True, links=True):
+            c.print("kept")
+        # The stream receives nothing; each pager gets one show; nothing is
+        # recorded while paged.
+        assert sink.getvalue() == ""
+        assert len(p1.shown) == 1
+        assert len(p2.shown) == 1
+        assert c.export_text() == ""
+        return "A>" + p1.shown[0] + "B>" + p2.shown[0]
     elif test_name == "spinner_registry":
         # Spinner registry: frame selection math (start_time fix on first
         # render -> frame 0; second render at a known delta), ctor speed,

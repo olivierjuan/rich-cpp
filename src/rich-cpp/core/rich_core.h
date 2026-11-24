@@ -325,6 +325,12 @@ class Capture;
 class ScreenContext;
 class Control;
 
+namespace pager {
+class Pager;
+class SystemPager;
+class PagerContext;
+}
+
 namespace live {
 class Live;
 }
@@ -391,6 +397,13 @@ public:
     // NoAltScreen guard.
     void update_screen_lines(const std::vector<std::vector<Segment>>& lines,
                              int x = 0, int y = 0);
+    // Python Console.pager: context manager that diverts prints to a pager.
+    // p=nullptr uses SystemPager (Python None -> SystemPager()); styles=False
+    // strips styles from the paged content, links=False strips links (both
+    // false by default). Divergence: the RAII scope shows the content even
+    // when the scope is left by exception (Python skips show then).
+    pager::PagerContext pager(pager::Pager* p = nullptr, bool styles = false,
+                              bool links = false);
     // Python Console.log: [time] message [path:line] grid row. Time column
     // styled log.time (dim cyan), path styled log.path (dim), message
     // overflow=fold at the available width; repeated times are blanked.
@@ -485,6 +498,7 @@ public:
 private:
     friend class Capture;
     friend class ScreenContext;
+    friend class pager::PagerContext;
     // Write a flattened segment stream (SGR per active color system, plain
     // otherwise; records when options_.record). Shared by print/log. While a
     // capture scope is active the bytes go to the capture buffer instead of
@@ -535,6 +549,61 @@ private:
     mutable std::string result_;
     mutable bool ended_{false};
 };
+
+namespace pager {
+
+// Python rich.pager.Pager: base class for a pager.
+class RICH_EXPORT Pager {
+public:
+    virtual ~Pager() = default;
+    // Python Pager.show(content).
+    virtual void show(const std::string& content) = 0;
+};
+
+// Python rich.pager.SystemPager: show content in the system pager (Python:
+// pydoc.pager — honors $PAGER, falls back to `more`). Best-effort port: pipe
+// the content into the pager command's stdin via popen; when the pager cannot
+// be spawned, fall back to stdout (pydoc's fallback). Live-TTY behavior, not
+// oracle-able — use a custom Pager subclass for deterministic output.
+class RICH_EXPORT SystemPager : public Pager {
+public:
+    void show(const std::string& content) override;
+};
+
+// Python rich.console.PagerContext: Console.pager() scope. Entering begins
+// buffering (prints are neither written to the stream nor recorded); on exit
+// the captured bytes are optionally stripped of SGR (styles=False) and/or
+// OSC-8 links (links=False) and handed to the pager (non-owning; the caller
+// keeps it alive — nullptr selects the built-in SystemPager, Python
+// None -> SystemPager()).
+class RICH_EXPORT PagerContext {
+public:
+    PagerContext(Console& c, Pager* pager, bool styles, bool links)
+        : console_(&c), external_(pager), styles_(styles), links_(links) {
+        // Python PagerContext.__enter__ -> console._enter_buffer().
+        console_->begin_capture();
+    }
+    // Only one owner ends the scope: the move source is disowned.
+    PagerContext(PagerContext&& o) noexcept
+        : console_(o.console_), external_(o.external_), styles_(o.styles_),
+          links_(o.links_), ended_(o.ended_) {
+        o.console_ = nullptr;
+    }
+    PagerContext& operator=(PagerContext&&) noexcept = delete;
+    PagerContext(const PagerContext&) = delete;
+    PagerContext& operator=(const PagerContext&) = delete;
+    ~PagerContext();
+
+private:
+    Console* console_;
+    Pager* external_{nullptr};
+    SystemPager system_pager_;  // used when external_ is null
+    bool styles_{true};
+    bool links_{true};
+    bool ended_{false};
+};
+
+}  // namespace pager
 
 // Python rich.screen.Screen: fills the terminal (options width x console
 // height) with the child renderables (Python Group), padding short lines and
