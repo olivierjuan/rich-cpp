@@ -29,11 +29,33 @@ inline void reconfigure(ConsoleOptions options) {
 template<class... Args>
 inline void print(Args... args) {
     std::string joined;
-    for (const auto& a : {args...}) {
+    const auto append = [&](const auto& a) {
         if (!joined.empty()) joined += " ";
         joined += std::string(a);
-    }
+    };
+    (append(args), ...);
     get_console().print(joined);
+}
+
+// Python rich.print(*objects, sep=..., end=...): explicit separator/terminator.
+// sep joins the objects; end is written after the joined text as a None-style
+// segment (empty = no trailing newline). The joined text goes through the
+// usual StyledText path (markup + emoji replacement, cell wrap, end).
+struct PrintOpts {
+    std::string_view sep{" "};
+    std::string_view end{"\n"};
+};
+template<class... Args>
+inline void print(PrintOpts opts, Args... args) {
+    std::string joined;
+    bool first = true;
+    const auto append = [&](const auto& a) {
+        if (!first) joined += opts.sep;
+        joined += std::string(a);
+        first = false;
+    };
+    (append(args), ...);
+    get_console().print(AnyRenderable(StyledText{std::move(joined), std::string(opts.end)}));
 }
 
 // Python rich.print_json: pretty-print JSON on the global console.

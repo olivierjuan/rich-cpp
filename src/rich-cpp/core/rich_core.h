@@ -269,6 +269,11 @@ struct LogOptions {
     int line_no{0};    // appended as ":42"
     std::optional<std::tm> time;  // nullopt = current local time
     bool omit_repeated_times{true};  // same formatted time -> blanked column
+    // Python log(log_locals=True): render_scope(locals, title="[i]locals") is
+    // appended after the message renderables in the message column. C++ has
+    // no stack walk — the caller supplies the locals renderable (e.g.
+    // rich::render_scope(...)); empty = no locals.
+    AnyRenderable locals;
 };
 
 // Port of rich.default_styles.DEFAULT_STYLES (style names referenced by
@@ -973,8 +978,12 @@ inline std::pair<size_t, size_t> measure_item(const Text& t, const Console&, con
 }
 
 // StyledText primitive
+// end: Python Text's trailing `end` (default "\n" — emitted as a None-style
+// segment after the wrapped content; empty = no trailing newline, cf.
+// console.print(..., end="")).
 struct StyledText {
     std::string content;
+    std::string end{"\n"};
 };
 RICH_EXPORT std::vector<Segment> parse_markup(std::string_view sv);
 // Python rich.markup.escape: escape literal "[" so text survives markup
@@ -998,13 +1007,13 @@ inline std::vector<Segment> render_item(const StyledText& t, const Console&, con
         auto out = text::wrap_detail::wrap_styled({{text, detail::kNoneStyle()}}, width,
                                                   opt.overflow, detail::kNoneStyle(),
                                                   opt.no_wrap);
-        out.push_back({"\n", detail::kNoneStyle()});
+        if (!t.end.empty()) out.push_back({t.end, detail::kNoneStyle()});
         return out;
     }
     auto segs = parse_markup(t.content);
     auto out = text::wrap_detail::wrap_styled(segs, width, opt.overflow,
                                               detail::kNoneStyle(), opt.no_wrap);
-    out.push_back({"\n", detail::kNoneStyle()});
+    if (!t.end.empty()) out.push_back({t.end, detail::kNoneStyle()});
     return out;
 }
 inline std::pair<size_t, size_t> measure_item(const StyledText& t, const Console&, const Options&) {

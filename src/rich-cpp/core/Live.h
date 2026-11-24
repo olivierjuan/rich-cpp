@@ -1,37 +1,39 @@
 #pragma once
 // rich::live — in-place terminal refresh engine (port of Python Rich's `rich.live.Live`).
 //
-// Semantics mirrored from live.py / live_render.py:
-//   - A background std::jthread redraws the current renderable at a fixed rate
-//     (default 4 fps, matching Python Live's default refresh_per_second).
-//   - Each tick repositions the cursor to the top of the previously drawn region
-//     and rewrites every line; if the new frame is shorter than the old one, the
-//     leftover trailing lines are erased. This is a deliberate simplification of
-//     Python's per-line "changed only" diffing (LiveRender.position_cursor +
-//     ERASE_IN_LINE per line): we always rewrite all lines, which is correct and
-//     cheap for typical widget sizes.
+// Real-TTY byte parity (live.py / live_render.py / control.py):
+//   start (interactive):
+//     [screen: \x1b[?1049h\x1b[H (Control.alt_screen(True))]
+//     \x1b[?25l (show_cursor(False))
+//     [auto_refresh: background thread calling refresh() at the rate]
+//   refresh (interactive) — Python console.print(Control()) through the
+//     render hook, which prepends LiveRender.position_cursor() (or
+//     Control.home() on the alt screen) and appends the LiveRender frame:
+//     [shape known, no screen: \r\x1b[2K + (h-1) x (\x1b[1A\x1b[2K)]
+//     [screen: \x1b[H]
+//     <frame: lines joined with \n, NO trailing newline — LiveRender
+//     loop_last; screen mode wraps the frame in Screen (render_lines at
+//     (W,H) + Segment.set_shape pads the block to W x H)>
+//   stop (interactive):
+//     [!screen: final refresh with vertical_overflow forced to "visible"]
+//     [!screen && height > 0: \n (console.line())]
+//     \x1b[?25h (show_cursor(True))
+//     [screen: \x1b[?1049l (set_alt_screen(False))]
+//     [transient && !screen && shape known: \r + h x (\x1b[1A\x1b[2K)
+//     (LiveRender.restore_cursor())]
 //
-// VT escape strategy (in-place refresh):
-//   For a previous frame of height H (> 0) and a new frame of N lines:
-//     \x1b[<H-1>F          move cursor up H-1 lines (to first line of region)
-//     for each of the max(N, H) lines:
-//       \r\x1b[2K          carriage return + erase whole line
-//       <line content>     (ANSI styles around styled runs), then \n
-//   After the last line the cursor sits on the line below the region, ready for
-//   subsequent output. On stop() with transient=true the region is cleared by
-//   moving up N-1 lines and erasing each of the N lines (\r\x1b[2K per line).
-//
-// Non-TTY degradation: when the stream is not an interactive terminal
-// (_isatty on Windows / isatty(1) on POSIX), start() degrades to a single final
-// plain render of the current renderable (no control codes, no thread); stop()
-// is a no-op. This mirrors Python's behavior of printing the final result for
-// files/dumb terminals.
+// Non-interactive (file / dumb terminal): start() and refresh() emit
+// nothing (Python is_interactive is False; the refresh() pre-start
+// exception — `not started and not transient` — renders the frame plainly);
+// stop() renders the final frame plainly (no trailing newline) unless
+// transient (screen forces transient -> nothing).
 //
 // Thread safety: update_renderable() swaps the stored renderable under a mutex;
 // the refresh loop renders under the same lock and writes the whole frame
 // atomically (single flush), so user threads can update from anywhere.
 
 #include <rich_core.h>
+#include <unicode/Unicode.h>
 
 #include <atomic>
 #include <chrono>
@@ -98,105 +100,166 @@ inline std::vector<std::vector<rich::Segment>> segments_to_lines(std::vector<ric
 class Live {
 public:
     // renderable: what to show; refresh_per_second: redraw rate (Python default 4.0);
-    // transient: if true, erase the live region entirely on stop;
-    // screen: alternate-screen mode (Python forces transient=True when screen);
+    // transient: if true, erase the live region on stop (screen forces transient);
+    // screen: alternate-screen mode;
     // vertical_overflow: "crop" | "ellipsis" | "visible" (Python default "ellipsis";
-    //   forced to "visible" for the final stop frame, matching Live.stop()).
+    //   forced to "visible" for the final stop frame, matching Live.stop());
+    // auto_refresh: Python auto_refresh (default True); false = start()
+    //   renders one frame synchronously and further frames come from
+    //   explicit refresh() calls (deterministic for tests/oracles);
+    // force_interactive: bypass stream_is_tty (oracle hook — Python reaches
+    //   the interactive path via force_terminal on a forced console);
+    // height: console height for vertical-overflow decisions (0 = auto 25);
+    // console_opts: extra console options for the internal render console
+    //   (color_system / force_terminal / no_color — needed so frame SGR
+    //   matches a forced Python console).
     explicit Live(rich::AnyRenderable renderable,
                   double refresh_per_second = 4.0,
                   bool transient = false,
                   std::ostream& os = std::cout,
                   size_t width = 0,
                   bool screen = false,
-                  const char* vertical_overflow = "ellipsis")
+                  const char* vertical_overflow = "ellipsis",
+                  bool auto_refresh = true,
+                  bool force_interactive = false,
+                  size_t height = 0,
+                  ConsoleOptions console_opts = {})
         : renderable_(std::move(renderable)),
           refresh_per_second_(refresh_per_second > 0 ? refresh_per_second : 4.0),
           transient_(transient || screen),
           screen_(screen),
           vertical_overflow_(vertical_overflow ? vertical_overflow : "ellipsis"),
+          auto_refresh_(auto_refresh),
           os_(os),
-          console_(width > 0 ? &owned_console_ : &default_console_),
-          owned_console_(os, ConsoleOptions{.width = width}),
+          console_(width > 0 || height > 0 ||
+                       console_opts.color_system.has_value() ||
+                       console_opts.force_terminal.has_value() ||
+                       console_opts.no_color.has_value()
+                   ? &owned_console_
+                   : &default_console_),
+          owned_console_(os, merged_console_opts(width, height, std::move(console_opts))),
           default_console_(os),
-          tty_(detail::stream_is_tty(os)) {}
+          interactive_(force_interactive || detail::stream_is_tty(os)) {}
+
+    static ConsoleOptions merged_console_opts(size_t width, size_t height,
+                                              ConsoleOptions o) {
+        ConsoleOptions m{.width = width, .height = height};
+        if (o.color_system.has_value()) m.color_system = o.color_system;
+        if (o.force_terminal.has_value()) m.force_terminal = o.force_terminal;
+        if (o.no_color.has_value()) m.no_color = o.no_color;
+        if (o.legacy_windows) m.legacy_windows = true;
+        if (o.record) m.record = true;
+        return m;
+    }
 
     ~Live() { stop(); }
 
     Live(const Live&) = delete;
-    Live& operator=(const Live&) = delete;
+    Live& operator=(Live&) = delete;
 
-    // Thread-safe swap of the displayed renderable.
-    void update_renderable(rich::AnyRenderable r) {
-        std::lock_guard<std::mutex> lk(mu_);
-        renderable_ = std::move(r);
+    // Python Live.update(renderable, refresh=False): thread-safe swap of the
+    // displayed renderable; refresh=true also redraws immediately.
+    void update_renderable(rich::AnyRenderable r, bool redraw = false) {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            renderable_ = std::move(r);
+        }
+        if (redraw) refresh();
     }
 
-    // Begin the background refresh loop (or, on non-TTY streams, emit one final
-    // plain render immediately). Safe to call multiple times.
+    // Begin the live display. Interactive: alt-screen codes (screen mode),
+    // hide cursor, start the refresh thread (auto_refresh). Non-interactive:
+    // nothing (Python emits no bytes until stop).
     void start() {
         std::lock_guard<std::mutex> lk(mu_);
         if (started_) return;
         started_ = true;
 
-        if (!tty_) {
-            // Degrade: Python's process_renderables emits the final frame only
-            // when not transient (screen forces transient). LiveRender renders
-            // without a trailing newline, so the frame is joined with "\n"
-            // and nothing follows the last line.
-            if (!transient_) render_plain_locked();
-            return;
-        }
+        if (!interactive_) return;
 
         if (screen_) {
-            // Alternate screen (Python Console.set_alt_screen(True)).
-            os_ << "\x1b[?1049h";
+            // Python: set_alt_screen(True) -> Control.alt_screen(True) =
+            // ENABLE_ALT_SCREEN + HOME.
+            os_ << "\x1b[?1049h\x1b[H";
             os_.flush();
             alt_screen_ = true;
         }
+        // Python: console.show_cursor(False) -> HIDE_CURSOR.
+        os_ << "\x1b[?25l";
+        os_.flush();
 
-        worker_ = std::jthread([this](std::stop_token st) {
-            auto period = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::duration<double>(1.0 / refresh_per_second_));
-            if (period.count() <= 0) period = std::chrono::milliseconds(250);
-            while (!st.stop_requested()) {
-                std::this_thread::sleep_for(period);
-                if (st.stop_requested()) break;
-                refresh_locked();
-            }
-        });
+        if (auto_refresh_) {
+            worker_ = std::jthread([this](std::stop_token st) {
+                auto period = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    std::chrono::duration<double>(1.0 / refresh_per_second_));
+                if (period.count() <= 0) period = std::chrono::milliseconds(250);
+                while (!st.stop_requested()) {
+                    std::this_thread::sleep_for(period);
+                    if (st.stop_requested()) break;
+                    refresh();
+                }
+            });
+        } else {
+            // Python start(): if not auto_refresh: self.refresh()
+            refresh_interactive_locked();
+        }
     }
 
-    // Stop the loop. If transient, clear the screen region; otherwise leave the
-    // last frame in place (matching Python's non-transient stop()).
+    // Python Live.refresh(): interactive -> print(Control()) through the
+    // render hook (position_cursor/reset + LiveRender frame); non-interactive
+    // before start (and not transient) -> the final frame, plainly.
+    void refresh() {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (interactive_) {
+            refresh_interactive_locked();
+        } else if (!started_ && !transient_) {
+            render_plain_locked();
+        }
+    }
+
+    // Stop. Interactive: final visible-overflow frame (no screen), console.line(),
+    // show cursor, leave alt screen, restore_cursor (transient, no screen).
+    // Non-interactive: final plain frame unless transient.
     void stop() {
         std::lock_guard<std::mutex> lk(mu_);
         if (!started_) return;
         started_ = false;
 
-        if (!tty_) return;
+        if (!interactive_) {
+            if (!transient_) render_plain_locked();
+            return;
+        }
 
         if (worker_.joinable()) {
             worker_.request_stop();
             worker_.join();
         }
 
-        // Python stop(): force vertical_overflow="visible", render one final
-        // frame, then leave the alternate screen (if any).
+        // Python: self.vertical_overflow = "visible"; refresh() — skipped on
+        // the alt screen (the final frame would be drawn to the wrong buffer).
         if (!alt_screen_) {
             const char* saved = vertical_overflow_;
             vertical_overflow_ = "visible";
-            refresh_locked();
+            refresh_interactive_locked();
             vertical_overflow_ = saved;
         }
-        if (alt_screen_) {
-            os_ << "\x1b[?1049l";
-            os_.flush();
-            alt_screen_ = false;
-        }
 
-        if (transient_ && prev_height_ > 0 && !screen_) {
-            clear_region(prev_height_);
+        std::string buf;
+        // Python: if not alt_screen and is_terminal and last_render_height:
+        // console.line()
+        if (!alt_screen_ && shape_h_ > 0) buf += "\n";
+        // Python: console.show_cursor(True)
+        buf += "\x1b[?25h";
+        // Python: if alt_screen: set_alt_screen(False)
+        if (alt_screen_) buf += "\x1b[?1049l";
+        // Python: if transient and not alt_screen: control(restore_cursor())
+        if (transient_ && !alt_screen_ && shape_h_ > 0) {
+            buf += "\r";
+            for (size_t i = 0; i < shape_h_; ++i) buf += "\x1b[1A\x1b[2K";
         }
+        os_ << buf;
+        os_.flush();
+        if (alt_screen_) alt_screen_ = false;
     }
 
     bool started() const {
@@ -207,13 +270,15 @@ public:
     // Vertical overflow handling (port of LiveRender.__rich_console__):
     //   "crop"     -> keep the first `height` lines;
     //   "ellipsis" -> keep the first `height - 1` lines and append one centered
-    //                 "..." line (Text("...", justify="center") at `width`);
+    //                 "..." line (Text("...", justify="center") at `width`,
+    //                 style live.ellipsis when `ellipsis_style` is given);
     //   "visible"  -> unchanged.
     // Lines carry no trailing newlines. Exposed so callers (and the oracle)
     // can drive the same logic LiveRender uses.
     static std::vector<std::vector<rich::Segment>> apply_vertical_overflow(
         std::vector<std::vector<rich::Segment>> lines, size_t height,
-        const char* method, size_t width = 80) {
+        const char* method, size_t width = 80,
+        const rich::Style* ellipsis_style = nullptr) {
         if (method && height > 0 && lines.size() > height) {
             if (std::strcmp(method, "crop") == 0) {
                 lines.resize(height);
@@ -227,7 +292,8 @@ public:
                 std::string padded(lead, ' ');
                 padded += line;
                 padded.append(trail, ' ');
-                lines.push_back({{padded, {}}});
+                lines.push_back({{padded,
+                                  ellipsis_style ? *ellipsis_style : rich::Style{}}});
             }
             // "visible" (or unknown): unchanged
         }
@@ -262,12 +328,13 @@ private:
         return w > 0 ? w : 80;
     }
 
-    // Plain text render (no ANSI, no control codes) used for non-TTY
-    // degradation. Mirrors Python's final frame: lines joined by "\n" with
-    // NO trailing newline (LiveRender renders pad=False, end=""; the hook
-    // appends it to a print(Control()) that carries no end of its own).
+    // Plain text render (no ANSI, no control codes) used for non-interactive
+    // streams. Mirrors Python's final frame (stop-time refresh on file/dumb):
+    // the LiveRender lines joined by "\n" with NO trailing newline, vertical
+    // overflow applied at the console height.
     void render_plain_locked() {
-        auto lines = current_lines_locked();
+        auto lines = apply_vertical_overflow(current_lines_locked(), console_height(),
+                                             vertical_overflow_, tty_width());
         for (size_t i = 0; i < lines.size(); ++i) {
             for (const auto& s : lines[i]) os_ << s.text;
             if (i + 1 < lines.size()) os_ << '\n';
@@ -275,45 +342,78 @@ private:
         os_.flush();
     }
 
-    // One refresh tick: rewrite the region in place. Caller holds mu_.
-    // Vertical overflow is applied at the console height (Python applies it in
-    // LiveRender.__rich_console__ against options.size.height).
-    void refresh_locked() {
-        auto lines = apply_vertical_overflow(current_lines_locked(), console_height(),
-                                             vertical_overflow_);
-        if (lines.empty()) lines.push_back({});
-
-        std::string buf;
-        if (prev_height_ > 0) {
-            buf += "\x1b[" + std::to_string(prev_height_ - 1) + "F";
-        }
-        size_t total = std::max(lines.size(), prev_height_);
-        for (size_t i = 0; i < total; ++i) {
-            buf += "\r\x1b[2K";
-            if (i < lines.size()) {
-                for (const auto& s : lines[i]) {
-                    const std::string sgr = style_sgr(s.style, ColorSystem::Truecolor);
-                    if (!sgr.empty()) buf += sgr;
-                    buf += s.text;
-                    if (!sgr.empty()) buf += "\x1b[0m";
-                }
+    // Encode one frame line's segments with SGR per the console's active color
+    // system (same logic as Console::emit_segments; links are not ported to
+    // the live frame).
+    std::string encode_line(const std::vector<rich::Segment>& line) const {
+        const auto cs = console_->active_color_system();
+        const bool strip = cs.has_value() && console_->no_color();
+        std::string out;
+        for (const auto& s : line) {
+            if (cs.has_value()) {
+                const std::string sgr =
+                    style_sgr(s.style, *cs, strip);
+                if (!sgr.empty()) out += sgr;
+                out += s.text;
+                if (!sgr.empty()) out += "\x1b[0m";
+            } else {
+                out += s.text;
             }
-            buf += "\n";
         }
-        os_ << buf;
-        os_.flush();
-        prev_height_ = lines.size();
+        return out;
     }
 
-    // Erase a region of `height` lines whose bottom edge is at the current cursor
-    // position (cursor is on the line just below the region after a refresh).
-    void clear_region(size_t height) {
+    // One interactive refresh: cursor reset (position_cursor / Control.home) +
+    // the frame (lines joined with "\n", no trailing newline). Caller holds mu_.
+    // Vertical overflow is applied at the console height (Python applies it in
+    // LiveRender.__rich_console__ against options.size.height); screen mode
+    // additionally pads the frame to (W, H) — the Screen renderable.
+    void refresh_interactive_locked() {
+        const Style ellipsis = console_->get_style("live.ellipsis", "");
+        auto lines = apply_vertical_overflow(
+            current_lines_locked(), console_height(), vertical_overflow_,
+            tty_width(), &ellipsis);
+        if (lines.empty()) lines.push_back({});
+
+        if (screen_) {
+            // Python Screen.__rich_console__: render_lines at (W, H) then
+            // Segment.set_shape(lines, W, H) — pad every line to W and add
+            // blank lines up to H (all None-style).
+            const size_t W = tty_width();
+            const size_t H = console_height();
+            for (auto& line : lines) {
+                size_t w = 0;
+                for (const auto& s : line) w += unicode::string_cell_len(s.text);
+                if (w < W) line.push_back({std::string(W - w, ' '), rich::detail::kNoneStyle()});
+            }
+            while (lines.size() < H)
+                lines.push_back({{std::string(W, ' '), rich::detail::kNoneStyle()}});
+        }
+
         std::string buf;
-        buf += "\x1b[" + std::to_string(height - 1) + "F";
-        for (size_t i = 0; i < height; ++i) buf += "\r\x1b[2K\n";
+        if (screen_) {
+            // Python: reset = Control.home() if self._alt_screen else position_cursor()
+            buf += "\x1b[H";
+        } else if (shape_h_ > 0) {
+            // Python LiveRender.position_cursor:
+            // CARRIAGE_RETURN, ERASE_IN_LINE(2), (height-1) x (CURSOR_UP(1), ERASE_IN_LINE(2))
+            buf += "\r\x1b[2K";
+            for (size_t i = 1; i < shape_h_; ++i) buf += "\x1b[1A\x1b[2K";
+        }
+        for (size_t i = 0; i < lines.size(); ++i) {
+            if (i) buf += "\n";  // LiveRender loop_last: no trailing newline
+            buf += encode_line(lines[i]);
+        }
         os_ << buf;
         os_.flush();
-        prev_height_ = 0;
+
+        shape_h_ = lines.size();
+        shape_w_ = 0;
+        for (const auto& line : lines) {
+            size_t w = 0;
+            for (const auto& s : line) w += unicode::string_cell_len(s.text);
+            shape_w_ = std::max(shape_w_, w);
+        }
     }
 
     // Console height for overflow decisions (Python: options.size.height;
@@ -328,17 +428,19 @@ private:
     bool transient_;
     bool screen_{false};
     const char* vertical_overflow_{"ellipsis"};
+    bool auto_refresh_{true};
     std::ostream& os_;
-    bool tty_;
+    bool interactive_{false};
 
     mutable std::mutex mu_;
     bool started_{false};
     std::jthread worker_;
-    size_t prev_height_{0};
+    size_t shape_w_{0};  // last rendered frame width (Segment.get_shape)
+    size_t shape_h_{0};  // last rendered frame height (0 = nothing rendered yet)
     bool alt_screen_{false};
 
     // Console used only for width/render context (never writes through it).
-    Console owned_console_;   // used when an explicit width was given
+    Console owned_console_;   // used when an explicit width/height was given
     Console default_console_; // used otherwise (width 0 = auto-detect)
     Console* console_{nullptr};
 };

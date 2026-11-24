@@ -78,6 +78,11 @@ TEST_CASES = [
     "prompt_basic",
     "group_basic",
     "console_extras",
+    "align_extras",
+    "emoji_renderable",
+    "scope_log",
+    "print_opts",
+    "live_tty",
 ]
 
 # Per-test piped stdin for the C++ runner (the Python oracle scripts its

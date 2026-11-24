@@ -2000,6 +2000,115 @@ def generate_python_oracle(test_name: str) -> str:
         rich.print_json('{"k": [1, 2]}')
         return (out.getvalue() + "S" + sink2.getvalue()
                 + f"cleared={cleared} saved_len={len(saved)}")
+    elif test_name == "align_extras":
+        # Align style/vertical/height/pad/width + VerticalCenter: raw SGR
+        # bytes on a forced 256-color terminal (explicit height so the
+        # dumb-terminal size shortcut cannot clobber the width).
+        from rich.align import VerticalCenter
+        sink3 = io.StringIO()
+        c3 = Console(file=sink3, width=20, height=25, force_terminal=True,
+                     color_system="256", no_color=False, legacy_windows=False)
+        c3.print(Align("hello", "left", style="red"))
+        c3.print(Align(Text("a\nb", style="bold"), "center", style="red"))
+        c3.print(Align("hi", "center", pad=False))
+        c3.print(Align("x", "left", vertical="top", height=3))
+        c3.print(Align("x", "left", vertical="middle", height=3))
+        c3.print(Align("x", "left", vertical="middle", height=4))
+        c3.print(Align("x", "left", vertical="top", height=4, width=10))
+        c3.print(Align("y", "left", vertical="bottom", height=3))
+        c3.print(Align("z", "right", style="cyan"))
+        c3.print(VerticalCenter("mid", style="yellow"))
+        return sink3.getvalue()
+    elif test_name == "emoji_renderable":
+        # Emoji renderable (glyph + variant selectors + style SGR) and the
+        # NoEmoji exception message.
+        from rich.emoji import Emoji, NoEmoji
+        sink3 = io.StringIO()
+        c3 = Console(file=sink3, width=20, height=25, force_terminal=True,
+                     color_system="256", no_color=False, legacy_windows=False)
+        c3.print(Emoji("smile"))
+        c3.print(Emoji("smile", style="bold"))
+        c3.print(Emoji("smile", style="bold", variant="text"))
+        c3.print(Emoji("smile", variant="emoji"))
+        c3.print(Emoji("rotating_light"))
+        try:
+            Emoji("nope")
+            c3.out("no-error", highlight=False)
+        except NoEmoji as e:
+            # out(highlight=False): no markup, no auto-highlight — the message
+            # bytes are plain on both sides.
+            c3.out("err:" + str(e), highlight=False)
+        return sink3.getvalue()
+    elif test_name == "scope_log":
+        # render_scope panel (dunder-last sort, key styles, value pretty) +
+        # Console.log(log_locals=True): scope appended in the message column.
+        from rich.scope import render_scope
+        from datetime import datetime
+        sink3 = io.StringIO()
+        c3 = Console(file=sink3, width=40, legacy_windows=False)
+        c3.print(render_scope({"b": 2, "a": "x", "__dunder__": 1}, title="[i]locals"))
+        c3.print(render_scope({"key with space": [1, 2, 3], "z": None}))
+        sink4 = io.StringIO()
+        c4 = Console(file=sink4, width=60, legacy_windows=False,
+                     get_datetime=lambda: datetime(2026, 7, 22, 21, 53, 33),
+                     log_path=False)
+        def _local_frame(alpha, beta):
+            c4.log("hello world", log_locals=True)
+        _local_frame(1, "abc")
+        def _local_frame2(gamma):
+            c4.log("again", log_locals=True)
+        _local_frame2({"k": "v"})
+        return sink3.getvalue() + "L" + sink4.getvalue()
+    elif test_name == "print_opts":
+        # rich.print with explicit sep/end (global console; the bytes land on
+        # process stdout before the returned marker, like the C++ side).
+        import rich
+        sys.stdout.reconfigure(newline="")
+        rich.reconfigure(width=40, legacy_windows=False, no_color=True)
+        rich.print("a", "b", sep="-", end="!")
+        rich.print("x", "y", sep="", end="")
+        rich.print("p", "q", sep=" ", end="")
+        rich.print()
+        rich.print("solo", end="?")
+        return "P"
+    elif test_name == "live_tty":
+        # Live real-TTY bytes (auto_refresh=False, explicit refresh): start /
+        # update / stop sequences incl. transient restore, alt screen, and
+        # multi-line + vertical overflow at height 5. TERM must not be dumb
+        # (the suite runs with TERM=dumb) or is_interactive is False — set it
+        # around the Console constructions and restore in finally.
+        import os
+        saved_term = os.environ.get("TERM")
+        os.environ["TERM"] = "xterm-256color"
+        try:
+            def session(renderable="hello", **kw):
+                sink5 = io.StringIO()
+                c5 = Console(file=sink5, width=20, height=5, force_terminal=True,
+                             color_system="256", no_color=False,
+                             legacy_windows=False)
+                body = kw.pop("body")
+                with Live(renderable, console=c5, auto_refresh=False, **kw) as live:
+                    body(live)
+                return sink5.getvalue()
+            out = io.StringIO()
+            out.write(session(body=lambda live: live.update("world", refresh=True)))
+            out.write("|")
+            out.write(session(transient=True, body=lambda live: None))
+            out.write("|")
+            out.write(session(screen=True,
+                              body=lambda live: live.update("world", refresh=True)))
+            out.write("|")
+            big = "\n".join(f"L{i}" for i in range(8))
+            out.write(session(big, vertical_overflow="crop", body=lambda live: None))
+            out.write("|")
+            out.write(session(big, vertical_overflow="ellipsis",
+                              body=lambda live: None))
+            return out.getvalue()
+        finally:
+            if saved_term is None:
+                os.environ.pop("TERM", None)
+            else:
+                os.environ["TERM"] = saved_term
     return c.export_text()
 
 def main():

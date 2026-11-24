@@ -12,6 +12,8 @@
 #include <panel/Align.h>
 #include <panel/Constrain.h>
 #include <panel/Layout.h>
+#include <Scope.h>
+#include <Emoji.h>
 #include <Status.h>
 #include <Live.h>
 #include <ProgressTracker.h>
@@ -33,6 +35,7 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include <map>
 #ifdef _WIN32
 #  include <io.h>
 #  include <fcntl.h>
@@ -2910,6 +2913,205 @@ int main(int argc, char* argv[]) {
         std::cout << global << oss.str() << "S" << oss2.str()
                   << "cleared=" << (cleared ? "True" : "False")
                   << " saved_len=" << saved.size();
+        return 0;
+    } else if (test_name == "align_extras") {
+        // Mirror of oracle_gen.py align_extras: Align style/vertical/height/
+        // pad/width + VerticalCenter, raw SGR on a forced 256-color terminal
+        // (explicit height 25 so the console-height fallback matches Python).
+        std::ostringstream oss;
+        rich::ConsoleOptions o{.width = 20, .height = 25, .force_terminal = true,
+                               .color_system = rich::ColorSystem::EightBit,
+                               .no_color = false, .legacy_windows = false};
+        rich::Console c(oss, o);
+        auto st = [](const std::string& s) {
+            return rich::AnyRenderable(rich::StyledText{std::move(s)});
+        };
+        c.print(rich::AnyRenderable(rich::align::Align(
+            st("hello"), rich::align::Justify::Left, "red")));
+        c.print(rich::AnyRenderable(rich::align::Align(
+            rich::AnyRenderable(rich::Text{std::string("a\nb"), rich::parse_style_def("bold")}),
+            rich::align::Justify::Center, "red")));
+        c.print(rich::AnyRenderable(rich::align::Align(
+            st("hi"), rich::align::Justify::Center, "", rich::align::VAlign::None, false)));
+        c.print(rich::AnyRenderable(rich::align::Align(
+            st("x"), rich::align::Justify::Left, "", rich::align::VAlign::Top, true, 0, 3)));
+        c.print(rich::AnyRenderable(rich::align::Align(
+            st("x"), rich::align::Justify::Left, "", rich::align::VAlign::Middle, true, 0, 3)));
+        c.print(rich::AnyRenderable(rich::align::Align(
+            st("x"), rich::align::Justify::Left, "", rich::align::VAlign::Middle, true, 0, 4)));
+        c.print(rich::AnyRenderable(rich::align::Align(
+            st("x"), rich::align::Justify::Left, "", rich::align::VAlign::Top, true, 10, 4)));
+        c.print(rich::AnyRenderable(rich::align::Align(
+            st("y"), rich::align::Justify::Left, "", rich::align::VAlign::Bottom, true, 0, 3)));
+        c.print(rich::AnyRenderable(rich::align::Align(
+            st("z"), rich::align::Justify::Right, "cyan")));
+        c.print(rich::AnyRenderable(rich::align::VerticalCenter{
+            st("mid"), "yellow"}));
+        std::cout << oss.str();
+        return 0;
+    } else if (test_name == "emoji_renderable") {
+        // Mirror of oracle_gen.py emoji_renderable: Emoji renderable glyph /
+        // variant selectors / style SGR + the NoEmoji exception message
+        // (via out(): no markup, no auto-highlight, plain on both sides).
+        std::ostringstream oss;
+        rich::ConsoleOptions o{.width = 20, .height = 25, .force_terminal = true,
+                               .color_system = rich::ColorSystem::EightBit,
+                               .no_color = false, .legacy_windows = false};
+        rich::Console c(oss, o);
+        c.print(rich::AnyRenderable(rich::emoji::Emoji{std::string("smile")}));
+        c.print(rich::AnyRenderable(rich::emoji::Emoji{std::string("smile"), "bold"}));
+        c.print(rich::AnyRenderable(
+            rich::emoji::Emoji{std::string("smile"), "bold", "text"}));
+        c.print(rich::AnyRenderable(
+            rich::emoji::Emoji{std::string("smile"), "none", "emoji"}));
+        c.print(rich::AnyRenderable(rich::emoji::Emoji{std::string("rotating_light")}));
+        try {
+            (void)rich::emoji::Emoji{std::string("nope")};
+            c.out("no-error");
+        } catch (const rich::emoji::NoEmoji& e) {
+            c.out(std::string("err:") + e.what());
+        }
+        std::cout << oss.str();
+        return 0;
+    } else if (test_name == "scope_log") {
+        // Mirror of oracle_gen.py scope_log: render_scope panel (dunder-last
+        // sort, key styles, pretty values) + Console.log with
+        // LogOptions.locals (Python log(log_locals=True) — the scope is
+        // appended in the message column). Python's caller-frame locals
+        // include the closed-over console (c4), whose repr is
+        // "<console width=60 None>" — passed as plain text here.
+        std::ostringstream oss;
+        rich::ConsoleOptions o{.width = 40, .legacy_windows = false};
+        rich::Console c(oss, o);
+        c.print(rich::render_scope({
+            {"b", rich::pretty::pretty(2)},
+            {"a", rich::pretty::pretty(std::string("x"))},
+            {"__dunder__", rich::pretty::pretty(1)},
+        }, std::string("[i]locals")));
+        c.print(rich::render_scope({
+            {"key with space", rich::pretty::pretty(std::vector<int>{1, 2, 3})},
+            {"z", rich::AnyRenderable(rich::StyledText{"None"})},
+        }));
+        std::ostringstream l_oss;
+        rich::ConsoleOptions lo{.width = 60, .legacy_windows = false};
+        rich::Console lc(l_oss, lo);
+        std::tm t{};
+        t.tm_year = 2026 - 1900; t.tm_mon = 6; t.tm_mday = 22;
+        t.tm_hour = 21; t.tm_min = 53; t.tm_sec = 33;
+        auto lopts = [&]() {
+            rich::LogOptions o2;
+            o2.time = t;
+            o2.show_path = false;
+            return o2;
+        };
+        {
+            auto o2 = lopts();
+            o2.locals = rich::render_scope({
+                {"alpha", rich::pretty::pretty(1)},
+                {"beta", rich::pretty::pretty(std::string("abc"))},
+                {"c4", rich::AnyRenderable(rich::StyledText{std::string("<console width=60 None>")})},
+            }, std::string("[i]locals"));
+            lc.log({std::string_view("hello world")}, o2);
+        }
+        {
+            auto o2 = lopts();
+            o2.locals = rich::render_scope({
+                {"c4", rich::AnyRenderable(rich::StyledText{std::string("<console width=60 None>")})},
+                {"gamma", rich::pretty::pretty(std::map<std::string, std::string>{{"k", "v"}})},
+            }, std::string("[i]locals"));
+            lc.log({std::string_view("again")}, o2);
+        }
+        std::cout << oss.str() << "L" << l_oss.str();
+        return 0;
+    } else if (test_name == "print_opts") {
+        // Mirror of oracle_gen.py print_opts: rich::print with explicit
+        // sep/end on the global console (width 40, no_color, non-TTY) — the
+        // captured bytes land on stdout before the "P" marker, like the
+        // Python side.
+        rich::reconfigure(rich::ConsoleOptions{
+            .width = 40, .no_color = true, .legacy_windows = false});
+        std::string global;
+        {
+            rich::Capture cap(rich::get_console());
+            rich::print(rich::PrintOpts{.sep = "-", .end = "!"}, "a", "b");
+            rich::print(rich::PrintOpts{.sep = "", .end = ""}, "x", "y");
+            rich::print(rich::PrintOpts{.sep = " ", .end = ""}, "p", "q");
+            rich::print();
+            rich::print(rich::PrintOpts{.sep = " ", .end = "?"}, "solo");
+            global = cap.get();
+        }
+        std::cout << global << "P";
+        return 0;
+    } else if (test_name == "live_tty") {
+        // Mirror of oracle_gen.py live_tty: Live real-TTY bytes with
+        // auto_refresh=false (start renders one frame; stop renders the
+        // final visible-overflow frame) + force_interactive. Internal
+        // console: width 20, height 5, forced 256-color, no_color off.
+        auto make_console_opts = [] {
+            rich::ConsoleOptions co;
+            co.color_system = rich::ColorSystem::EightBit;
+            co.force_terminal = true;
+            co.no_color = false;
+            return co;
+        };
+        auto plain = [](const std::string& s) {
+            return rich::AnyRenderable(rich::Text{std::move(s), {}});
+        };
+        const size_t height = 5;
+        std::string out;
+        // (1) basic: hello -> world (update refresh=true)
+        {
+            std::ostringstream oss;
+            rich::live::Live live(plain("hello"), 100.0, false, oss, 20, false,
+                                  "ellipsis", false, true, height, make_console_opts());
+            live.start();
+            live.update_renderable(plain("world"), true);
+            live.stop();
+            out += oss.str();
+        }
+        out += "|";
+        // (2) transient: restore_cursor on stop
+        {
+            std::ostringstream oss;
+            rich::live::Live live(plain("hello"), 100.0, true, oss, 20, false,
+                                  "ellipsis", false, true, height, make_console_opts());
+            live.start();
+            live.stop();
+            out += oss.str();
+        }
+        out += "|";
+        // (3) screen: alt screen enter/leave, padded 20x5 frames
+        {
+            std::ostringstream oss;
+            rich::live::Live live(plain("hello"), 100.0, false, oss, 20, true,
+                                  "ellipsis", false, true, height, make_console_opts());
+            live.start();
+            live.update_renderable(plain("world"), true);
+            live.stop();
+            out += oss.str();
+        }
+        out += "|";
+        const std::string big = "L0\nL1\nL2\nL3\nL4\nL5\nL6\nL7";
+        // (4) crop overflow at height 5
+        {
+            std::ostringstream oss;
+            rich::live::Live live(plain(big), 100.0, false, oss, 20, false,
+                                  "crop", false, true, height, make_console_opts());
+            live.start();
+            live.stop();
+            out += oss.str();
+        }
+        out += "|";
+        // (5) ellipsis overflow (live.ellipsis SGR on the "..." line)
+        {
+            std::ostringstream oss;
+            rich::live::Live live(plain(big), 100.0, false, oss, 20, false,
+                                  "ellipsis", false, true, height, make_console_opts());
+            live.start();
+            live.stop();
+            out += oss.str();
+        }
+        std::cout << out;
         return 0;
     } else {
         std::cerr << "Unknown test: " << test_name << "\n";

@@ -950,11 +950,10 @@ inline std::vector<Segment> render_item(const LogRow& row, const Console& con,
                     first_line ? std::string(row.path_str) : std::string(row.pcol, ' '),
                     first_line ? row.path_style : Style{}});
             }
-            if (fi + 1 < folded.size() || li + 1 < row.physical.size())
-                flat.push_back({std::string("\n"), Style{}});
+            // Python Table rows end with a '\n' (same as print's trailing
+            // newline) — one per physical line, no inter-line extra.
+            flat.push_back({std::string("\n"), Style{}});
         }
-        // Python Table rows end with a '\n' (same as print's trailing newline).
-        flat.push_back({std::string("\n"), Style{}});
     }
     return flat;
 }
@@ -967,15 +966,23 @@ void Console::log(std::initializer_list<std::string_view> objects, LogOptions op
     init_terminal();
     const size_t W = (options_.width > 0) ? options_.width : detect_terminal_width();
 
-    // Python: no objects -> (NewLine(),) -> an empty message. Objects are
-    // joined with " " (sep default) after markup parsing.
+    // Python: no objects -> (NewLine(),) — a bare "\n" renderable. With
+    // objects, the message Text is joined with sep and Text.render appends
+    // end ("\n" — the log default) after the text, so the message segment
+    // stream always ends with a newline; the table cell render (render_lines,
+    // include_new_lines=False) then drops exactly one trailing empty line.
     std::vector<Segment> msg_segs;
-    bool first = true;
-    for (std::string_view obj : objects) {
-        if (!first) msg_segs.push_back({std::string(" "), Style{}});
-        auto parsed = parse_markup(obj);
-        msg_segs.insert(msg_segs.end(), parsed.begin(), parsed.end());
-        first = false;
+    if (objects.empty()) {
+        msg_segs.push_back({std::string("\n"), Style{}});
+    } else {
+        bool first = true;
+        for (std::string_view obj : objects) {
+            if (!first) msg_segs.push_back({std::string(" "), Style{}});
+            auto parsed = parse_markup(obj);
+            msg_segs.insert(msg_segs.end(), parsed.begin(), parsed.end());
+            first = false;
+        }
+        msg_segs.push_back({std::string("\n"), Style{}});
     }
 
     std::string time_str;
@@ -1011,7 +1018,20 @@ void Console::log(std::initializer_list<std::string_view> objects, LogOptions op
     if (!path_str.empty()) N -= pcol + 1;
     if (N > W) N = W;
 
-    const auto physical = split_physical_lines(std::move(msg_segs));
+    const auto physical_msg = split_physical_lines(std::move(msg_segs));
+    // Python log(log_locals=True): render_scope(locals, title="[i]locals") is
+    // appended after the message renderables in the message column — render
+    // it at the message column width (N). Both passes go through the log's
+    // render_lines, which drops a trailing empty line (include_new_lines
+    // semantics), so strip it here.
+    std::vector<std::vector<Segment>> physical = physical_msg;
+    if (!physical.empty() && physical.back().empty()) physical.pop_back();
+    if (!opts.locals.empty()) {
+        auto lsegs = opts.locals.render(*this, Options{.width = N});
+        auto llines = split_physical_lines(std::move(lsegs));
+        if (!llines.empty() && llines.back().empty()) llines.pop_back();
+        physical.insert(physical.end(), llines.begin(), llines.end());
+    }
     const Style time_style = get_style("log.time");
     const Style path_style = get_style("log.path");
 

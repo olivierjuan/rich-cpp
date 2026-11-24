@@ -7,10 +7,13 @@
 //     and appends U+FE0F / U+FE0E to the matched emoji.
 //   - The name part stops at the first closing ':' (no whitespace allowed inside).
 // The table lives in the generated EmojiTable.h (Python-parity, 3608 entries).
+#include <rich_core.h>
 #include "EmojiTable.h"
 
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace rich::emoji {
 
@@ -25,6 +28,47 @@ inline const char* lookup(std::string_view name) {
         else return kEmojiTable[mid].value;
     }
     return nullptr;
+}
+
+// Python rich.emoji.NoEmoji (exception, raised by the Emoji constructor when
+// the name is not in the table).
+struct NoEmoji : std::runtime_error {
+    explicit NoEmoji(std::string name)
+        : std::runtime_error("No emoji called '" + name + "'") {}
+};
+
+// Python rich.emoji.Emoji(name, style="none", variant=None): a single emoji
+// character. The name is looked up verbatim (case-sensitive — unlike
+// replace(), which lowercases); variant "text" appends U+FE0E, "emoji"
+// appends U+FE0F, any other value appends nothing.
+struct Emoji {
+    std::string name;
+    std::string style_name{"none"};  // Python default "none"
+    std::string variant;             // "", "text", "emoji"
+    std::string char_utf8;           // resolved glyph (+ variant selector)
+
+    Emoji(std::string name, std::string style = "none", std::string variant = "")
+        : name(std::move(name)), style_name(std::move(style)), variant(std::move(variant)) {
+        const char* value = lookup(this->name);
+        if (value == nullptr) throw NoEmoji(this->name);
+        char_utf8 = value;
+        if (this->variant == "text")
+            char_utf8 += "\xEF\xB8\x8E";  // U+FE0E
+        else if (this->variant == "emoji")
+            char_utf8 += "\xEF\xB8\x8F";  // U+FE0F
+    }
+};
+inline std::vector<rich::Segment> render_item(const Emoji& e, const rich::Console& con,
+                                              const rich::Options&) {
+    // Python __rich_console__: yield Segment(self._char, console.get_style(self.style))
+    return {rich::Segment{e.char_utf8, con.get_style(e.style_name, "")}};
+}
+inline std::pair<size_t, size_t> measure_item(const Emoji& e, const rich::Console&,
+                                              const rich::Options& opt) {
+    // Python: Emoji has no __rich_measure__ -> Measurement(0, options.max_width).
+    (void)e;
+    const size_t max_w = (opt.width > 0) ? opt.width : 80;
+    return {0, max_w};
 }
 
 // Python _emoji_replace(text): replace known :shortcode: tokens, leave the
