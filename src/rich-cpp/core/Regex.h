@@ -35,7 +35,7 @@
 #include <utility>
 #include <vector>
 
-#include "../unicode/Unicode.h"
+#include <unicode/Unicode.h>
 
 namespace rich::regex {
 

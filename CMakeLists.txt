@@ -12,32 +12,80 @@ target_include_directories(rich_core PUBLIC
     $<INSTALL_INTERFACE:include/rich>)
 target_compile_features(rich_core PUBLIC cxx_std_20)
 
-# Panel mini demo
-add_subdirectory(src/rich-cpp/panel)
-
 # Demo binaries
-add_executable(run_quick src/rich-cpp/core/quick.cpp)
-target_link_libraries(run_quick PRIVATE rich_core panel)
+add_executable(run_quick examples/quick.cpp)
+target_link_libraries(run_quick PRIVATE rich_core)
 
 # Oracle validation test runner
-add_executable(test_runner src/rich-cpp/tests/test_runner.cpp)
-target_link_libraries(test_runner PRIVATE rich_core panel)
+add_executable(test_runner tests/test_runner.cpp)
+target_link_libraries(test_runner PRIVATE rich_core)
 
-# Throwaway verification for the track range adapter (not part of the oracle
-# suite; delete once the adapter is exercised by a demo or example).
-add_executable(verify_track src/rich-cpp/scripts/verify_track.cpp)
-target_link_libraries(verify_track PRIVATE rich_core)
+# ── Python example counterparts (rich/examples/*.py) ──────────────────────────
+set(rich_example_names
+    attrs
+    bars
+    columns
+    cp_progress
+    downloader
+    dynamic_progress
+    exception
+    export
+    file_progress
+    fullscreen
+    group
+    group2
+    highlighter
+    jobs
+    justify
+    justify2
+    layout
+    link
+    listdir
+    live_progress
+    log
+    overflow
+    padding
+    print_calendar
+    rainbow
+    recursive_error
+    repr
+    save_table_svg
+    screen
+    spinners
+    status
+    suppress
+    table
+    table_movie
+    top_lite_simulator
+    tree)
+foreach(ex ${rich_example_names})
+    add_executable(ex_${ex} examples/${ex}.cpp)
+    target_link_libraries(ex_${ex} PRIVATE rich_core)
+endforeach()
+
+# imgs: scene capture for the PNG/GIF replicas of rich/imgs/*
+# (imgs/scenes.cpp + img_capture.h; rasterized by build/imggen/*.py)
+add_executable(rich_imgs imgs/scenes.cpp)
+target_link_libraries(rich_imgs PRIVATE rich_core)
 
 # ── Install & export ──────────────────────────────────────────────────────────
 include(GNUInstallDirs)
 
-install(TARGETS rich_core panel
+install(TARGETS rich_core
         EXPORT rich-targets
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-install(DIRECTORY src/rich-cpp/core/ src/rich-cpp/panel/ src/rich-cpp/traceback/
+# Installed layout mirrors the in-tree include roots (<rich_core.h> and
+# <module/Header.h>): core headers flat at the top level, other modules
+# nested under their directory name.
+install(DIRECTORY src/rich-cpp/core/
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/rich
+        FILES_MATCHING PATTERN "*.h")
+install(DIRECTORY src/rich-cpp/panel src/rich-cpp/progress src/rich-cpp/inspect
+                  src/rich-cpp/scope src/rich-cpp/highlight src/rich-cpp/markdown
+                  src/rich-cpp/json src/rich-cpp/unicode src/rich-cpp/traceback
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/rich
         FILES_MATCHING PATTERN "*.h")
 
@@ -48,23 +96,19 @@ install(EXPORT rich-targets
 
 include(CMakePackageConfigHelpers)
 write_basic_package_version_file(
-    ${CMAKE_CURRENT_BINARY_DIR}/rich-config-version.cmake
+    ${CMAKE_BINARY_DIR}/rich-config-version.cmake
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion)
 
 configure_package_config_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/rich-config.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/rich-config.cmake
+    ${CMAKE_BINARY_DIR}/rich-config.cmake
     INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/rich)
 
 install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/rich-config.cmake
-    ${CMAKE_CURRENT_BINARY_DIR}/rich-config-version.cmake
+    ${CMAKE_BINARY_DIR}/rich-config.cmake
+    ${CMAKE_BINARY_DIR}/rich-config-version.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/rich)
 
 # Downstream smoke test lives in examples/find_package_smoke/ and is verified
 # by CI after `cmake --install` (see .github/workflows/ci.yml).
-
-
-
-

@@ -319,6 +319,10 @@ public:
         options_.leading = n;
         return *this;
     }
+    // Post-construction access (Python table.columns[i].justify = ...,
+    // table.box = ..., table.width = ..., table.title = ... — table_movie).
+    std::vector<ColumnOptions>& columns() { return cols_; }
+    TableOptions& options() { return options_; }
 
     std::vector<rich::Segment> render(const rich::Console& con,
                                       const rich::Options& opt) const {

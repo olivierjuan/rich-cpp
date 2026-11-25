@@ -191,11 +191,17 @@ public:
 
         if (auto_refresh_) {
             worker_ = std::jthread([this](std::stop_token st) {
-                auto period = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                const auto period = std::chrono::duration_cast<std::chrono::nanoseconds>(
                     std::chrono::duration<double>(1.0 / refresh_per_second_));
-                if (period.count() <= 0) period = std::chrono::milliseconds(250);
+                const auto ns =
+                    period.count() <= 0 ? std::chrono::nanoseconds{250000000} : period;
                 while (!st.stop_requested()) {
-                    std::this_thread::sleep_for(period);
+                    // Spin on the steady clock: this Windows VM's Sleep()
+                    // intermittently never wakes the thread (see
+                    // example_util.h::sleep_s).
+                    const auto end = std::chrono::steady_clock::now() + ns;
+                    while (std::chrono::steady_clock::now() < end)
+                        if (st.stop_requested()) break;
                     if (st.stop_requested()) break;
                     refresh();
                 }

@@ -152,8 +152,14 @@ public:
             // First frame: plain newline-terminated line (same as renderable output).
             write_line(frame(0));
             while (!st.stop_requested()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(
-                    static_cast<long long>(interval_ms_)));
+                // Spin on the steady clock: this Windows VM's Sleep()
+                // intermittently never wakes the thread (see
+                // example_util.h::sleep_s).
+                const auto end = std::chrono::steady_clock::now() +
+                                 std::chrono::milliseconds(
+                                     static_cast<long long>(interval_ms_));
+                while (std::chrono::steady_clock::now() < end)
+                    if (st.stop_requested()) break;
                 if (st.stop_requested()) break;
                 size_t idx;
                 {
