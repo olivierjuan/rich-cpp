@@ -1,0 +1,18 @@
+# LLVM code style: llvm-project's built-in "LLVM" style (mirrors
+# llvm/.clang-format, which is just BasedOnStyle: LLVM).
+#
+# Standard: c++20 — LLVM itself is C++17, but this project is C++20 and
+# clang-format must parse that (designated initializers, concepts, ...).
+#
+# Line endings: auto (per-file) — the repo is checked out CRLF on
+# Windows, LF on Linux; clang-format keeps whatever each file has.
+#
+# SortIncludes disabled: v23's built-in LLVM style sorts includes, but
+# LLVM's own tree hand-orders them (e.g. rich_core.h must include
+# rich_export.h first so RICH_EXPORT is defined for the feature headers).
+#
+# Format: clang-format <file>  (a binary is cached under build/tools/)
+BasedOnStyle: LLVM
+Standard: c++20
+IncludeBlocks: Preserve
+SortIncludes: false

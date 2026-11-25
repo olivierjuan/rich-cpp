@@ -3,18 +3,36 @@
 Regenerate after upgrading the vendored/installed `rich` (dev-time only; the
 C++ library itself stays zero-dependency):
 
-    .venv/Scripts/python.exe src/rich-cpp/scripts/emoji_gen.py
+    .venv/Scripts/python.exe scripts/emoji_gen.py
 
 The table is sorted by shortcode so lookups can binary-search. Emoji values
 are emitted with 3-digit octal escapes per UTF-8 byte so the header compiles
 identically under any MSVC source encoding.
 """
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 from rich._emoji_codes import EMOJI
 
 OUT = Path(__file__).resolve().parents[1] / "src" / "rich-cpp" / "core" / "EmojiTable.h"
+
+
+def maybe_clang_format(path: Path) -> None:
+    """Keep generated output LLVM-formatted (.clang-format); best effort."""
+    root = Path(__file__).resolve().parents[1]
+    exe = next(
+        (str(c) for c in (
+            root / "build" / "tools" / "clang-format.exe",
+            root / "build" / "tools" / "clang-format",
+        ) if c.exists()),
+        shutil.which("clang-format"),
+    )
+    if exe is None:
+        print(f"note: clang-format not found; run it on {path} to match .clang-format")
+        return
+    subprocess.run([exe, "-i", str(path)], check=True)
 
 
 def octal_utf8(s: str) -> str:
@@ -50,6 +68,7 @@ def main() -> None:
     lines += ["}};", "", "} // namespace rich::emoji", ""]
     OUT.write_text("\n".join(lines), encoding="ascii")
     print(f"wrote {OUT} ({len(items)} entries)")
+    maybe_clang_format(OUT)
 
 
 if __name__ == "__main__":

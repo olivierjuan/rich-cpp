@@ -17,52 +17,50 @@
 
 static const std::vector<std::string> suppress_symbols = {"inner_click"};
 
-static void print_suppressed_traceback(rich::Console& con,
-                                       const std::exception& e) {
-    const auto frames = rich::traceback::capture_stack(32, 2);
-    std::vector<rich::AnyRenderable> rows;
-    for (const auto& f : frames) {
-        bool suppressed = false;
-        for (const auto& s : suppress_symbols)
-            if (f.symbol.find(s) != std::string::npos) suppressed = true;
-        if (suppressed) continue;
-        char addr[32];
-        std::snprintf(addr, sizeof addr, "0x%llX",
-                      static_cast<unsigned long long>(f.address));
-        rows.push_back(rich::AnyRenderable(rich::text::Text::from_markup(
-            std::string("  [cyan]") + f.module + "[/cyan] [green]" + f.symbol +
-                "[/green] [dim]" + std::string(addr) + "[/dim]")));
-    }
-    con.print(rich::AnyRenderable(
-        rich::panel::Panel(
-            rich::AnyRenderable(rich::Group(std::move(rows))),
-            rich::panel::PanelOptions{
-                .title = "Traceback (most recent call last):",
-                .border_style = "red"})));
-    con.print(std::string("[bold red]") + e.what());
+static void print_suppressed_traceback(rich::Console &con,
+                                       const std::exception &e) {
+  const auto frames = rich::traceback::capture_stack(32, 2);
+  std::vector<rich::AnyRenderable> rows;
+  for (const auto &f : frames) {
+    bool suppressed = false;
+    for (const auto &s : suppress_symbols)
+      if (f.symbol.find(s) != std::string::npos)
+        suppressed = true;
+    if (suppressed)
+      continue;
+    char addr[32];
+    std::snprintf(addr, sizeof addr, "0x%llX",
+                  static_cast<unsigned long long>(f.address));
+    rows.push_back(rich::AnyRenderable(rich::text::Text::from_markup(
+        std::string("  [cyan]") + f.module + "[/cyan] [green]" + f.symbol +
+        "[/green] [dim]" + std::string(addr) + "[/dim]")));
+  }
+  con.print(rich::AnyRenderable(rich::panel::Panel(
+      rich::AnyRenderable(rich::Group(std::move(rows))),
+      rich::panel::PanelOptions{.title = "Traceback (most recent call last):",
+                                .border_style = "red"})));
+  con.print(std::string("[bold red]") + e.what());
 }
 
 // hello(): "1 / 0" before the greetings, exactly like the Python example.
 static void hello(int count) {
-    rich::Console console;
-    (void)console;
-    (void)count;
-    throw std::runtime_error("ZeroDivisionError: division by zero");
+  rich::Console console;
+  (void)console;
+  (void)count;
+  throw std::runtime_error("ZeroDivisionError: division by zero");
 }
 
 // The click frames (simulated): the click.command wrapper around hello.
-static void inner_click_command(int count) {
-    hello(count);
-}
+static void inner_click_command(int count) { hello(count); }
 
 int main() {
-    rich::Console console;
-    try {
-        inner_click_command(1);
-    } catch (const std::exception& e) {
-        print_suppressed_traceback(console, e);
-    }
-    // The exception was handled (printed), like Python's examples which
-    // end normally after print_exception.
-    return 0;
+  rich::Console console;
+  try {
+    inner_click_command(1);
+  } catch (const std::exception &e) {
+    print_suppressed_traceback(console, e);
+  }
+  // The exception was handled (printed), like Python's examples which
+  // end normally after print_exception.
+  return 0;
 }

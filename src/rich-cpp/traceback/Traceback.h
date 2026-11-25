@@ -14,10 +14,10 @@ namespace rich::traceback {
 
 // One stack frame, most recent first.
 struct Frame {
-    uintptr_t address{0};
-    std::string module;    // e.g. "rich_core.dll" ("" if unknown)
-    std::string symbol;    // e.g. "rich::Console::print" ("" if unresolved)
-    long long module_offset{0}; // address - module base (0 if unknown)
+  uintptr_t address{0};
+  std::string module;         // e.g. "rich_core.dll" ("" if unknown)
+  std::string symbol;         // e.g. "rich::Console::print" ("" if unresolved)
+  long long module_offset{0}; // address - module base (0 if unknown)
 };
 
 // Capture up to `max_frames` native frames, dropping the top `skip` frames

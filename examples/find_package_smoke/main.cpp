@@ -4,7 +4,7 @@
 #include <iostream>
 
 int main() {
-    rich::Console console;
-    console.print("[bold green]Smoke test OK[/] — rich found via find_package");
-    return 0;
+  rich::Console console;
+  console.print("[bold green]Smoke test OK[/] — rich found via find_package");
+  return 0;
 }

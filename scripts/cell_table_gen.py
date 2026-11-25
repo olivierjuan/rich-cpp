@@ -3,18 +3,36 @@
 Regenerate after upgrading the vendored/installed `rich` (dev-time only; the
 C++ library itself stays zero-dependency):
 
-    .venv/Scripts/python.exe src/rich-cpp/scripts/cell_table_gen.py
+    .venv/Scripts/python.exe scripts/cell_table_gen.py
 
 Emits the width ranges (start, end, width) and the narrow-to-wide
 codepoint set (private-use/emoji presentation, U+FE0F handling) exactly as
 rich._unicode_data.load("auto") provides them, so the C++ port of
 rich.cells produces identical cell lengths.
 """
+import shutil
+import subprocess
 from pathlib import Path
 
 from rich._unicode_data import load
 
 OUT = Path(__file__).resolve().parents[1] / "src" / "rich-cpp" / "unicode" / "CellTable.h"
+
+
+def maybe_clang_format(path: Path) -> None:
+    """Keep generated output LLVM-formatted (.clang-format); best effort."""
+    root = Path(__file__).resolve().parents[1]
+    exe = next(
+        (str(c) for c in (
+            root / "build" / "tools" / "clang-format.exe",
+            root / "build" / "tools" / "clang-format",
+        ) if c.exists()),
+        shutil.which("clang-format"),
+    )
+    if exe is None:
+        print(f"note: clang-format not found; run it on {path} to match .clang-format")
+        return
+    subprocess.run([exe, "-i", str(path)], check=True)
 
 
 def main() -> None:
@@ -59,6 +77,7 @@ def main() -> None:
     lines += ["}};", "", "} // namespace rich::unicode", ""]
     OUT.write_text("\n".join(lines), encoding="ascii")
     print(f"wrote {OUT} ({len(widths)} ranges, {len(n2w)} narrow-to-wide)")
+    maybe_clang_format(OUT)
 
 
 if __name__ == "__main__":
