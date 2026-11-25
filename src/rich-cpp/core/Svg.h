@@ -13,6 +13,7 @@
 //     recorded segments (Python-parity hashing, deterministic per content).
 #include <rich_core.h>
 #include "Repr.h"
+#include "TerminalTheme.h"
 
 #include <cmath>
 #include <cstdint>
@@ -22,29 +23,24 @@
 namespace rich::svg {
 
 // ── SVG_EXPORT_THEME (rich/terminal_theme.py) ────────────────────────────────
-struct Triplet { uint8_t r, g, b; };
+// Triplet is rich::ColorTriplet (Palette.h); the theme palettes are
+// terminal_theme::kSvgExportTheme() (this file's defaults keep the values
+// inlined above for the default-theme fast path).
+using Triplet = ColorTriplet;
 inline std::string hex(const Triplet& t) {
     char buf[8];
     std::snprintf(buf, sizeof(buf), "#%02x%02x%02x", t.r, t.g, t.b);
     return buf;
 }
 
-inline const std::vector<Triplet>& svg_theme_ansi() {
-    static const std::vector<Triplet> palette = {
-        {75, 78, 85},    {204, 85, 90},   {152, 168, 75},  {208, 179, 68},
-        {96, 138, 177},  {152, 114, 159}, {104, 160, 179}, {197, 200, 198},
-        {154, 155, 153}, {255, 38, 39},   {0, 130, 61},    {208, 132, 66},
-        {25, 132, 233},  {255, 44, 122},  {57, 130, 128},  {205, 205, 202},
-    };
-    return palette;
+inline const std::vector<Triplet>& svg_theme_ansi(const terminal_theme::TerminalTheme* th = nullptr) {
+    return (th ? *th : terminal_theme::kSvgExportTheme()).ansi_colors.colors();
 }
-inline const Triplet& theme_background() {
-    static const Triplet bg{41, 41, 41};
-    return bg;
+inline const Triplet& theme_background(const terminal_theme::TerminalTheme* th = nullptr) {
+    return (th ? *th : terminal_theme::kSvgExportTheme()).background_color;
 }
-inline const Triplet& theme_foreground() {
-    static const Triplet fg{197, 200, 198};
-    return fg;
+inline const Triplet& theme_foreground(const terminal_theme::TerminalTheme* th = nullptr) {
+    return (th ? *th : terminal_theme::kSvgExportTheme()).foreground_color;
 }
 
 // SGR ansi code (30-37 fg / 40-47 bg / 90-97 bright fg) -> palette index.
@@ -55,16 +51,18 @@ inline int sgr_to_palette(uint8_t ansi) {
     return 7; // white fallback
 }
 
-inline Triplet truecolor(const Color& c, bool foreground) {
+inline Triplet truecolor(const Color& c, bool foreground,
+                         const terminal_theme::TerminalTheme* th = nullptr) {
     if (c.type == Color::Type::Rgb) return {c.r, c.g, c.b};
-    if (c.type == Color::Type::Standard) return svg_theme_ansi()[sgr_to_palette(c.ansi)];
+    if (c.type == Color::Type::Standard)
+        return svg_theme_ansi(th)[sgr_to_palette(c.ansi)];
     if (c.type == Color::Type::Charcoal) {
         int r, g, b;
         Color::charcoal_rgb(c.ansi, r, g, b);
         return {static_cast<uint8_t>(r), static_cast<uint8_t>(g),
                 static_cast<uint8_t>(b)};
     }
-    return foreground ? theme_foreground() : theme_background();
+    return foreground ? theme_foreground(th) : theme_background(th);
 }
 
 inline Triplet blend(const Triplet& a, const Triplet& b, double cross_fade) {
@@ -73,6 +71,98 @@ inline Triplet blend(const Triplet& a, const Triplet& b, double cross_fade) {
         static_cast<uint8_t>(a.g + (b.g - a.g) * cross_fade),
         static_cast<uint8_t>(a.b + (b.b - a.b) * cross_fade),
     };
+}
+
+// Python str.format support for the export code_format templates: {name}
+// fields from `fields`, {{ and }} are literal braces. Unknown field names
+// throw std::out_of_range (Python: KeyError); a stray '}' throws too.
+inline std::string format_code_format(const std::string& tpl,
+                                      const std::map<std::string, std::string>& fields) {
+    std::string out;
+    out.reserve(tpl.size());
+    for (size_t i = 0; i < tpl.size(); ++i) {
+        char c = tpl[i];
+        if (c == '{') {
+            if (i + 1 < tpl.size() && tpl[i + 1] == '{') { out += '{'; ++i; continue; }
+            const size_t close = tpl.find('}', i + 1);
+            if (close == std::string::npos)
+                throw std::runtime_error("unterminated format template");
+            const std::string name = tpl.substr(i + 1, close - i - 1);
+            const auto it = fields.find(name);
+            if (it == fields.end())
+                throw std::out_of_range("format field not found: " + name);
+            out += it->second;
+            i = close;
+            continue;
+        }
+        if (c == '}') {
+            if (i + 1 < tpl.size() && tpl[i + 1] == '}') { out += '}'; ++i; continue; }
+            throw std::runtime_error("unmatched '}' in format template");
+        }
+        out += c;
+    }
+    return out;
+}
+
+// rich/_export_format.py CONSOLE_SVG_FORMAT (verbatim; fields: unique_id,
+// char_width, char_height, line_height, terminal_width, terminal_height,
+// width, height, terminal_x, terminal_y, styles, chrome, backgrounds,
+// matrix, lines).
+inline const std::string& svg_code_format_default() {
+    static const std::string tpl =
+        "<svg class=\"rich-terminal\" viewBox=\"0 0 {width} {height}\" xmlns=\"http://www.w3.org/2000/svg\">\n"
+        "    <!-- Generated with Rich https://www.textualize.io -->\n"
+        "    <style>\n"
+        "\n"
+        "    @font-face {{\n"
+        "        font-family: \"Fira Code\";\n"
+        "        src: local(\"FiraCode-Regular\"),\n"
+        "                url(\"https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff2/FiraCode-Regular.woff2\") format(\"woff2\"),\n"
+        "                url(\"https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff/FiraCode-Regular.woff\") format(\"woff\");\n"
+        "        font-style: normal;\n"
+        "        font-weight: 400;\n"
+        "    }}\n"
+        "    @font-face {{\n"
+        "        font-family: \"Fira Code\";\n"
+        "        src: local(\"FiraCode-Bold\"),\n"
+        "                url(\"https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff2/FiraCode-Bold.woff2\") format(\"woff2\"),\n"
+        "                url(\"https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff/FiraCode-Bold.woff\") format(\"woff\");\n"
+        "        font-style: bold;\n"
+        "        font-weight: 700;\n"
+        "    }}\n"
+        "\n"
+        "    .{unique_id}-matrix {{\n"
+        "        font-family: Fira Code, monospace;\n"
+        "        font-size: {char_height}px;\n"
+        "        line-height: {line_height}px;\n"
+        "        font-variant-east-asian: full-width;\n"
+        "    }}\n"
+        "\n"
+        "    .{unique_id}-title {{\n"
+        "        font-size: 18px;\n"
+        "        font-weight: bold;\n"
+        "        font-family: arial;\n"
+        "    }}\n"
+        "\n"
+        "    {styles}\n"
+        "    </style>\n"
+        "\n"
+        "    <defs>\n"
+        "    <clipPath id=\"{unique_id}-clip-terminal\">\n"
+        "      <rect x=\"0\" y=\"0\" width=\"{terminal_width}\" height=\"{terminal_height}\" />\n"
+        "    </clipPath>\n"
+        "    {lines}\n"
+        "    </defs>\n"
+        "\n"
+        "    {chrome}\n"
+        "    <g transform=\"translate({terminal_x}, {terminal_y})\" clip-path=\"url(#{unique_id}-clip-terminal)\">\n"
+        "    {backgrounds}\n"
+        "    <g class=\"{unique_id}-matrix\">\n"
+        "    {matrix}\n"
+        "    </g>\n"
+        "    </g>\n"
+        "</svg>\n";
+    return tpl;
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────

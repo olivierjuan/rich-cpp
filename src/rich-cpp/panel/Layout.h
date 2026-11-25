@@ -154,6 +154,39 @@ public:
         children_ = std::move(children);
         return *this;
     }
+    // Python split also accepts plain renderables (wrapped in Layout).
+    Layout& split_row(std::vector<AnyRenderable> children) {
+        is_row_ = true;
+        children_.clear();
+        for (auto& c : children) children_.emplace_back(std::move(c));
+        return *this;
+    }
+    Layout& split_column(std::vector<AnyRenderable> children) {
+        is_row_ = false;
+        children_.clear();
+        for (auto& c : children) children_.emplace_back(std::move(c));
+        return *this;
+    }
+    // Python Layout.add_split: add sub-layouts to the EXISTING split
+    // (does not change the splitter). Renderables are wrapped in Layout.
+    Layout& add_split(std::vector<Layout> children) {
+        children_.insert(children_.end(), std::make_move_iterator(children.begin()),
+                         std::make_move_iterator(children.end()));
+        return *this;
+    }
+    Layout& add_split(std::vector<AnyRenderable> children) {
+        for (auto& c : children) children_.emplace_back(std::move(c));
+        return *this;
+    }
+    // Python Layout.children property: the VISIBLE children.
+    std::vector<const Layout*> visible_children() const {
+        std::vector<const Layout*> visible;
+        for (const auto& c : children_)
+            if (c.options_.visible) visible.push_back(&c);
+        return visible;
+    }
+    // Python Layout.name property.
+    const std::string& name() const { return options_.name; }
 
     // Leaf content update (Python layout.update(renderable))
     void update(rich::AnyRenderable renderable) {

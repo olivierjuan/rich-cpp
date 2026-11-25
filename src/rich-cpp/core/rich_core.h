@@ -1,6 +1,8 @@
 #pragma once
 #include "rich_export.h"
 #include "Errors.h"
+#include "Palette.h"
+#include "TerminalTheme.h"
 #include <string_view>
 #include <string>
 #include <vector>
@@ -78,6 +80,10 @@ RICH_EXPORT std::optional<ColorSystem> parse_color_system(std::string_view name)
 // Python Color.downgrade: convert a color to a system with fewer colors.
 RICH_EXPORT Color downgrade_color(const Color& c, ColorSystem system);
 
+// Python rich.color.parse_rgb_hex: six hex characters to a ColorTriplet
+// (asserts length 6; bad digits throw the Python int() ValueError text).
+RICH_EXPORT ColorTriplet parse_rgb_hex(const std::string& hex_color);
+
 struct RICH_EXPORT Style {
     bool bold{false};
     bool dim{false};
@@ -136,6 +142,11 @@ struct RICH_EXPORT Style {
 struct RICH_EXPORT Segment {
     std::string text;
     Style style;
+
+    // Python Segment is a dataclass (eq by text + style).
+    bool operator==(const Segment& o) const {
+        return text == o.text && style == o.style;
+    }
 };
 
 namespace detail {
@@ -153,6 +164,20 @@ RICH_EXPORT const Style& kNoneStyle();
 RICH_EXPORT std::vector<Segment> split_and_crop_lines(std::vector<Segment>&&,
                                                       size_t);
 
+// Python rich.segment.SegmentLines: a simple renderable wrapping a number of
+// lines of segments (an intermediate in the rendering process).
+// new_lines=true yields a newline after EACH line (including the last);
+// new_lines=false yields the lines adjacent with no newlines at all
+// (Python SegmentLines.__rich_console__).
+struct RICH_EXPORT SegmentLines {
+    std::vector<std::vector<Segment>> lines;
+    bool new_lines{false};
+
+    bool operator==(const SegmentLines& o) const {
+        return new_lines == o.new_lines && lines == o.lines;
+    }
+};
+
 // Python rich.text.OverflowMethod / ConsoleOptions.overflow (None → "fold").
 enum class Overflow { Fold, Crop, Ellipsis };
 
@@ -167,6 +192,24 @@ struct Options {
 };
 
 class Console;
+
+// Python SegmentLines.__rich_console__ (see the struct above).
+inline std::vector<Segment> render_item(const SegmentLines& sl, const Console&,
+                                        const Options&) {
+    std::vector<Segment> out;
+    const Style none = detail::kNoneStyle();
+    for (const auto& line : sl.lines) {
+        for (const auto& s : line) out.push_back(s);
+        if (sl.new_lines) out.push_back(Segment{"\n", none});
+    }
+    return out;
+}
+inline std::pair<size_t, size_t> measure_item(const SegmentLines&, const Console&,
+                                              const Options&) {
+    // Pre-split lines: the print path renders directly; no measure needed
+    // (Python: no __rich_measure__; the default measures via render).
+    return {0, 0};
+}
 
 template<class T, class C, class Opt>
 concept Renderable = requires(const T& t, const C& c, const Opt& o) {
@@ -444,9 +487,14 @@ public:
     // afterwards — Python's export_* default.
     void save_text(const std::string& path, bool clear = true);
     void save_html(const std::string& path, bool clear = true,
+                   const terminal_theme::TerminalTheme* theme = nullptr,
+                   const std::string& code_format = "",
                    bool inline_styles = false);
     void save_svg(const std::string& path, bool clear = true,
                   const std::string& title = "Rich",
+                  const terminal_theme::TerminalTheme* theme = nullptr,
+                  const std::string& code_format = "",
+                  double font_aspect_ratio = 0.61,
                   const std::string& unique_id = "");
     // Python Console.status: RAII status spinner bound to this console
     // (Status = transient Live over a Spinner). A non-interactive console
@@ -503,6 +551,10 @@ public:
     // styled log.time (dim cyan), path styled log.path (dim), message
     // overflow=fold at the available width; repeated times are blanked.
     void log(std::initializer_list<std::string_view> objects, LogOptions opts = {});
+    // Renderable overload: message comes from a pre-built renderable (e.g. a
+    // Highlighter output) instead of markup strings — Python's
+    // console.log(renderable) path.
+    void log(const AnyRenderable& object, LogOptions opts = {});
 
     // Python Console.input: print the prompt (markup, no trailing newline —
     // recorded like any print), then read one line from stdin (echo disabled
@@ -570,16 +622,27 @@ public:
     // Python Console.no_color: explicit option wins, else NO_COLOR env var.
     bool no_color() const;
     std::string export_text() const;
+    // Python Console.export_html(theme=None, clear=True, code_format=None,
+    // inline_styles=False). theme: nullptr -> DEFAULT_TERMINAL_THEME. clear:
+    // empty the record buffer afterwards (Python default). code_format: ""
+    // -> CONSOLE_HTML_FORMAT template. Non-const: clear mutates the record.
+    // Link styles render as <a href>/<a class> (Python export_html).
+    std::string export_html(bool inline_styles = false,
+                            const terminal_theme::TerminalTheme* theme = nullptr,
+                            bool clear = true,
+                            const std::string& code_format = "");
     // Terminal snapshot as SVG (Python Rich Console.export_svg parity).
-    // Requires record=true. title: window caption; unique_id: deterministic
-    // id prefix (default: derived from content via adler32, like Python).
+    // Python signature: export_svg(title="Rich", theme=None, clear=True,
+    // code_format=CONSOLE_SVG_FORMAT, font_aspect_ratio=0.61, unique_id=None).
+    // theme: nullptr -> SVG_EXPORT_THEME. code_format: "" -> the default
+    // template. Requires record=true. unique_id: deterministic id prefix
+    // (default: derived from content via adler32, like Python).
     std::string export_svg(const std::string& title = "Rich",
-                           const std::string& unique_id = "") const;
-    // Console contents as a standalone HTML document (Python
-    // Console.export_html parity, DEFAULT_TERMINAL_THEME). Requires
-    // record=true. inline_styles: true -> per-span style attributes;
-    // false (default) -> <style> block with r1..rN classes.
-    std::string export_html(bool inline_styles = false) const;
+                           const std::string& unique_id = "",
+                           const terminal_theme::TerminalTheme* theme = nullptr,
+                           bool clear = true,
+                           double font_aspect_ratio = 0.61,
+                           const std::string& code_format = "");
     // Segment-level access to the recorded buffer (styles preserved).
     const std::vector<Segment>& recorded_segments() const noexcept { return record_segments_; }
     // Python Console.render_lines parity: render each renderable at `opt`,

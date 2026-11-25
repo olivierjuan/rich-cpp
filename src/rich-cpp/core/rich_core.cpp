@@ -255,6 +255,29 @@ Color rgb_to_charcoal(uint8_t r, uint8_t g, uint8_t b) {
 
 void Color::charcoal_rgb(int index, int& r, int& g, int& b) { eight_bit_triplet(index, r, g, b); }
 
+ColorTriplet parse_rgb_hex(const std::string& hex_color) {
+    // Python: assert len(hex_color) == 6, "must be 6 characters";
+    // int(hex_color[i:i+2], 16) — bad digits raise the int() ValueError.
+    if (hex_color.size() != 6)
+        throw std::invalid_argument("must be 6 characters");
+    auto byte = [&hex_color](size_t i) -> uint8_t {
+        unsigned v = 0;
+        for (size_t k = 0; k < 2; ++k) {
+            const char c = hex_color[i + k];
+            int d;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+            else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+            else
+                throw std::invalid_argument("invalid literal for int() with "
+                                            "base 16: '" + hex_color.substr(i, 2) + "'");
+            v = v * 16 + static_cast<unsigned>(d);
+        }
+        return static_cast<uint8_t>(v);
+    };
+    return ColorTriplet{byte(0), byte(2), byte(4)};
+}
+
 Color downgrade_color(const Color& c, ColorSystem system) {
     // Python: `if self.type in (ColorType.DEFAULT, system): return self`,
     // then EIGHT_BIT-from-truecolor, STANDARD-from-truecolor-or-eightbit,
@@ -1100,6 +1123,80 @@ void Console::log(std::initializer_list<std::string_view> objects, LogOptions op
         emit_segments(r.render(*this, ropt));
 }
 
+void Console::log(const AnyRenderable& object, LogOptions opts) {
+    // Renderable message variant of the markup-string overload: identical
+    // time/path column logic; the message column is filled by rendering the
+    // renderable at the available message width (N), with the trailing
+    // newline dropped like the string path (render_lines include_new_lines
+    // semantics).
+    init_terminal();
+    const size_t W = (options_.width > 0) ? options_.width : detect_terminal_width();
+
+    std::string time_str;
+    if (opts.show_time) {
+        std::tm tm_now{};
+        if (opts.time.has_value()) {
+            tm_now = *opts.time;
+        } else {
+            const std::time_t now = std::time(nullptr);
+#ifdef _WIN32
+            localtime_s(&tm_now, &now);
+#else
+            localtime_r(&now, &tm_now);
+#endif
+        }
+        char buf[16];
+        std::strftime(buf, sizeof buf, "%H:%M:%S", &tm_now);
+        time_str = std::string("[") + buf + "]";
+    }
+    const bool omit = opts.show_time && opts.omit_repeated_times &&
+                      !time_str.empty() && last_log_time_ == time_str;
+    if (opts.show_time) last_log_time_ = time_str;
+
+    const size_t tcol = opts.show_time ? time_str.size() : 0;
+    std::string path_str;
+    if (opts.show_path && !opts.path.empty()) {
+        path_str = opts.path;
+        if (opts.line_no > 0) path_str += ":" + std::to_string(opts.line_no);
+    }
+    const size_t pcol = path_str.size();
+    size_t N = W;
+    if (opts.show_time) N -= tcol + 1;
+    if (!path_str.empty()) N -= pcol + 1;
+    if (N > W) N = W;
+
+    auto msg_segs = object.render(*this, Options{.width = N});
+    auto physical = split_physical_lines(std::move(msg_segs));
+    if (!physical.empty() && physical.back().empty()) physical.pop_back();
+    if (!opts.locals.empty()) {
+        auto lsegs = opts.locals.render(*this, Options{.width = N});
+        auto llines = split_physical_lines(std::move(lsegs));
+        if (!llines.empty() && llines.back().empty()) llines.pop_back();
+        physical.insert(physical.end(), llines.begin(), llines.end());
+    }
+
+    const Style time_style = get_style("log.time");
+    const Style path_style = get_style("log.path");
+
+    LogRow row;
+    row.physical = physical;
+    row.time_str = time_str;
+    row.omit_time = omit;
+    row.path_str = path_str;
+    row.time_style = time_style;
+    row.path_style = path_style;
+    row.W = W;
+    row.N = N;
+    row.tcol = tcol;
+    row.pcol = pcol;
+    auto renderables = std::vector<AnyRenderable>{AnyRenderable(row)};
+    for (const auto& hook : render_hooks_)
+        renderables = hook->process_renderables(renderables);
+    Options ropt{.width = W};
+    for (const auto& r : renderables)
+        emit_segments(r.render(*this, ropt));
+}
+
 std::string Console::input(std::string_view prompt, bool markup, bool password,
                            bool* eof_out) {
     init_terminal();
@@ -1205,21 +1302,20 @@ void Console::save_text(const std::string& path, bool clear) {
     }
 }
 
-void Console::save_html(const std::string& path, bool clear, bool inline_styles) {
-    write_utf8_file(path, export_html(inline_styles));
-    if (clear) {
-        record_buffer_.clear();
-        record_segments_.clear();
-    }
+void Console::save_html(const std::string& path, bool clear,
+                        const terminal_theme::TerminalTheme* theme,
+                        const std::string& code_format, bool inline_styles) {
+    write_utf8_file(path, export_html(inline_styles, theme, clear, code_format));
 }
 
 void Console::save_svg(const std::string& path, bool clear,
-                       const std::string& title, const std::string& unique_id) {
-    write_utf8_file(path, export_svg(title, unique_id));
-    if (clear) {
-        record_buffer_.clear();
-        record_segments_.clear();
-    }
+                       const std::string& title,
+                       const terminal_theme::TerminalTheme* theme,
+                       const std::string& code_format,
+                       double font_aspect_ratio, const std::string& unique_id) {
+    write_utf8_file(path,
+                    export_svg(title, unique_id, theme, clear,
+                               font_aspect_ratio, code_format));
 }
 
 StatusContext::StatusContext(std::string description, Console& con,
@@ -1410,15 +1506,18 @@ std::string Console::export_text() const {
     return record_buffer_;
 }
 
-std::string Console::export_html(bool inline_styles) const {
-    // Python requires record=True; when not recording the buffer is empty and
-    // we render an (empty) document rather than crash.
-    const std::vector<Segment>* segs = &record_segments_;
-    if (!options_.record) {
-        static const std::vector<Segment> empty;
-        segs = &empty;
+std::string Console::export_html(bool inline_styles,
+                                 const terminal_theme::TerminalTheme* theme,
+                                 bool clear, const std::string& code_format) {
+    // Python requires record=True; when not recording the buffer is empty
+    // and we render an (empty) document rather than crash.
+    std::string out =
+        html::render_html(record_segments_, inline_styles, theme, code_format);
+    if (clear) {
+        record_buffer_.clear();
+        record_segments_.clear();
     }
-    return html::render_html(*segs, inline_styles);
+    return out;
 }
 
 // Python style=None sentinel: color fields unset (Type::None) with ansi=200
@@ -1432,11 +1531,17 @@ const Style& detail::kNoneStyle() {
     return st;
 }
 
-std::string Console::export_svg(const std::string& title, const std::string& unique_id_in) const {
+std::string Console::export_svg(const std::string& title,
+                                const std::string& unique_id_in,
+                                const terminal_theme::TerminalTheme* theme,
+                                bool clear, double font_aspect_ratio,
+                                const std::string& code_format) {
     using namespace svg;
-    constexpr double kFontAspect = 0.61;
+    const terminal_theme::TerminalTheme* th = theme != nullptr
+                                                  ? theme
+                                                  : &terminal_theme::kSvgExportTheme();
     const double char_height = 20;
-    const double char_width = char_height * kFontAspect;   // 12.2
+    const double char_width = char_height * font_aspect_ratio;
     const double line_height = char_height * 1.22;         // 24.4
 
     const int margin_top = 1, margin_right = 1, margin_bottom = 1, margin_left = 1;
@@ -1446,17 +1551,25 @@ std::string Console::export_svg(const std::string& title, const std::string& uni
     const int margin_width = margin_left + margin_right;
     const int margin_height = margin_top + margin_bottom;
 
+    // Python: snapshot the segments, clear the record buffer (clear=True),
+    // then derive the unique_id from the SNAPSHOT.
+    const std::vector<Segment> segments = record_segments_;
+    if (clear) {
+        record_buffer_.clear();
+        record_segments_.clear();
+    }
+
     // Deterministic unique_id: adler32 over Python-parity segment reprs + title.
     std::string unique_id = unique_id_in;
     if (unique_id.empty()) {
         std::string repr_data;
-        for (const auto& s : record_segments_) repr_data += py_repr_segment(s);
+        for (const auto& s : segments) repr_data += py_repr_segment(s);
         repr_data += title;
         unique_id = "terminal-" + std::to_string(adler32(repr_data));
     }
 
     const size_t width = (options_.width > 0) ? options_.width : 80;
-    auto lines = svg::split_lines(record_segments_, width);
+    auto lines = svg::split_lines(segments, width);
 
     std::vector<std::string> text_backgrounds, text_group;
     std::vector<std::pair<std::string, int>> classes; // (css, no)
@@ -1473,8 +1586,8 @@ std::string Console::export_svg(const std::string& title, const std::string& uni
         for (const auto& seg : lines[y]) {
             const Style& st = seg.style;
             const bool none_style = svg::is_none_style(st);
-            Triplet color = (none_style || st.color.type == Color::Type::None) ? theme_foreground() : truecolor(st.color, true);
-            Triplet bgcolor = (none_style || st.bg_color.type == Color::Type::None) ? theme_background() : truecolor(st.bg_color, false);
+            Triplet color = (none_style || st.color.type == Color::Type::None) ? theme_foreground(th) : truecolor(st.color, true, th);
+            Triplet bgcolor = (none_style || st.bg_color.type == Color::Type::None) ? theme_background(th) : truecolor(st.bg_color, false, th);
             if (st.reverse) std::swap(color, bgcolor);
             if (st.dim) color = blend(color, bgcolor, 0.4);
 
@@ -1482,6 +1595,7 @@ std::string Console::export_svg(const std::string& title, const std::string& uni
             if (st.bold) rules += ";font-weight: bold";
             if (st.italic) rules += ";font-style: italic;";
             if (st.underline) rules += ";text-decoration: underline;";
+            if (st.strike) rules += ";text-decoration: line-through;";
             int cls = class_no(rules);
             std::string class_name = "r" + std::to_string(cls);
 
@@ -1489,7 +1603,7 @@ std::string Console::export_svg(const std::string& title, const std::string& uni
             std::string background;
             if (st.reverse) {
                 has_background = true;
-                background = hex((none_style || st.color.type == Color::Type::None) ? theme_foreground() : truecolor(st.color, true));
+                background = hex((none_style || st.color.type == Color::Type::None) ? theme_foreground(th) : truecolor(st.color, true, th));
             } else {
                 has_background = !none_style && st.bg_color.type != Color::Type::None;
                 background = hex(bgcolor);
@@ -1523,8 +1637,11 @@ std::string Console::export_svg(const std::string& title, const std::string& uni
     }
 
     // Per-line clipPaths — Python parity: range(y) excludes the last line.
+    // Python initializes y=0 before the line loop, so an empty record still
+    // renders one terminal row: terminal_height = (y+1)*line_height - 1.
+    const size_t line_count = std::max<size_t>(1, lines.size());
     std::string lines_svg;
-    for (size_t line_no = 0; line_no + 1 < lines.size() || (lines.size() == 1 && line_no == 0 && false); ++line_no) {
+    for (size_t line_no = 0; line_no + 1 < lines.size(); ++line_no) {
         double offset = line_no * line_height + 1.5;
         lines_svg += "<clipPath id=\"" + unique_id + "-line-" + std::to_string(line_no) + "\">\n";
         lines_svg += "    <rect x=\"0\" y=\"" + fmt_g(offset) + "\" width=\"" + fmt_g(char_width * width) +
@@ -1540,17 +1657,17 @@ std::string Console::export_svg(const std::string& title, const std::string& uni
     }
 
     double terminal_width_chrome = std::ceil(width * char_width + padding_width);
-    double terminal_height_chrome = lines.size() * line_height + padding_height;
+    double terminal_height_chrome = line_count * line_height + padding_height;
     double terminal_width_clip = char_width * width - 1;
-    double terminal_height_clip = lines.size() * line_height - 1;
+    double terminal_height_clip = line_count * line_height - 1;
 
     std::string chrome =
-        "<rect fill=\"" + hex(theme_background()) + "\" stroke=\"rgba(255,255,255,0.35)\" stroke-width=\"1\"" +
+        "<rect fill=\"" + hex(theme_background(th)) + "\" stroke=\"rgba(255,255,255,0.35)\" stroke-width=\"1\"" +
         " x=\"" + std::to_string(margin_left) + "\" y=\"" + std::to_string(margin_top) +
         "\" width=\"" + fmt_g(terminal_width_chrome) + "\" height=\"" + fmt_g(terminal_height_chrome) +
         "\" rx=\"8\"/>";
     if (!title.empty()) {
-        chrome += "<text class=\"" + unique_id + "-title\" fill=\"" + hex(theme_foreground()) +
+        chrome += "<text class=\"" + unique_id + "-title\" fill=\"" + hex(theme_foreground(th)) +
                   "\" text-anchor=\"middle\" x=\"" + fmt_g(terminal_width_chrome / 2) +
                   "\" y=\"" + std::to_string(margin_top + static_cast<int>(char_height) + 6) + "\">" +
                   escape_svg_text(title) + "</text>";
@@ -1565,58 +1682,27 @@ std::string Console::export_svg(const std::string& title, const std::string& uni
     for (const auto& b : text_backgrounds) backgrounds += b;
     for (const auto& t : text_group) matrix += t;
 
-    // CONSOLE_SVG_FORMAT template (verbatim from rich/_export_format.py).
-    std::string out;
-    out += "<svg class=\"rich-terminal\" viewBox=\"0 0 " + fmt_g(terminal_width_chrome + margin_width) +
-           " " + fmt_g(terminal_height_chrome + margin_height) + "\" xmlns=\"http://www.w3.org/2000/svg\">\n";
-    out += "    <!-- Generated with Rich https://www.textualize.io -->\n";
-    out += "    <style>\n\n";
-    out += "    @font-face {\n";
-    out += "        font-family: \"Fira Code\";\n";
-    out += "        src: local(\"FiraCode-Regular\"),\n";
-    out += "                url(\"https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff2/FiraCode-Regular.woff2\") format(\"woff2\"),\n";
-    out += "                url(\"https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff/FiraCode-Regular.woff\") format(\"woff\");\n";
-    out += "        font-style: normal;\n";
-    out += "        font-weight: 400;\n";
-    out += "    }\n";
-    out += "    @font-face {\n";
-    out += "        font-family: \"Fira Code\";\n";
-    out += "        src: local(\"FiraCode-Bold\"),\n";
-    out += "                url(\"https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff2/FiraCode-Bold.woff2\") format(\"woff2\"),\n";
-    out += "                url(\"https://cdnjs.cloudflare.com/ajax/libs/firacode/6.2.0/woff/FiraCode-Bold.woff\") format(\"woff\");\n";
-    out += "        font-style: bold;\n";
-    out += "        font-weight: 700;\n";
-    out += "    }\n\n";
-    out += "    ." + unique_id + "-matrix {\n";
-    out += "        font-family: Fira Code, monospace;\n";
-    out += "        font-size: " + fmt_g(char_height) + "px;\n";
-    out += "        line-height: " + fmt_g(line_height) + "px;\n";
-    out += "        font-variant-east-asian: full-width;\n";
-    out += "    }\n\n";
-    out += "    ." + unique_id + "-title {\n";
-    out += "        font-size: 18px;\n";
-    out += "        font-weight: bold;\n";
-    out += "        font-family: arial;\n";
-    out += "    }\n\n";
-    out += "    " + styles + "\n";
-    out += "    </style>\n\n";
-    out += "    <defs>\n";
-    out += "    <clipPath id=\"" + unique_id + "-clip-terminal\">\n";
-    out += "      <rect x=\"0\" y=\"0\" width=\"" + py_str_float(terminal_width_clip) +
-           "\" height=\"" + py_str_float(terminal_height_clip) + "\" />\n";
-    out += "    </clipPath>\n";
-    out += "    " + lines_svg + "\n";
-    out += "    </defs>\n\n";
-    out += "    " + chrome + "\n";
-    out += "    <g transform=\"translate(" + std::to_string(margin_left + padding_left) + ", " +
-           std::to_string(margin_top + padding_top) + ")\" clip-path=\"url(#" + unique_id + "-clip-terminal)\">\n";
-    out += "    " + backgrounds + "\n";
-    out += "    <g class=\"" + unique_id + "-matrix\">\n";
-    out += "    " + matrix + "\n";
-    out += "    </g>\n";
-    out += "    </g>\n";
-    out += "</svg>\n";
-    return out;
+    // CONSOLE_SVG_FORMAT template (rich/_export_format.py) via str.format.
+    const std::string& tpl = code_format.empty() ? svg_code_format_default()
+                                                 : code_format;
+    return format_code_format(tpl, {
+        {"unique_id", unique_id},
+        {"char_width", fmt_g(char_width)},
+        {"char_height", fmt_g(char_height)},
+        {"line_height", fmt_g(line_height)},
+        // Python: math.ceil -> int (chrome box), float (clip rect).
+        {"terminal_width", py_str_float(terminal_width_clip)},
+        {"terminal_height", py_str_float(terminal_height_clip)},
+        {"width", fmt_g(terminal_width_chrome + margin_width)},
+        {"height", py_str_float(terminal_height_chrome + margin_height)},
+        {"terminal_x", std::to_string(margin_left + padding_left)},
+        {"terminal_y", std::to_string(margin_top + padding_top)},
+        {"styles", styles},
+        {"chrome", chrome},
+        {"backgrounds", backgrounds},
+        {"matrix", matrix},
+        {"lines", lines_svg},
+    });
 }
 
 namespace {
@@ -2051,7 +2137,12 @@ bool apply_tag(std::string_view tag, Style& st) {
 
 // Next tag word; merges the two-word "on <color>" form into one token
 // (Python StyleSyntax treats "on blue" as a single background spec).
+// tstart is clamped to tag.size() (calling it past the end yields "").
 std::string_view next_tag_word(std::string_view tag, size_t& tstart) {
+    if (tstart >= tag.size()) {
+        tstart = tag.size();
+        return {};
+    }
     size_t tend = tag.find(' ', tstart);
     if (tend == std::string_view::npos) tend = tag.size();
     std::string_view word = tag.substr(tstart, tend - tstart);
@@ -2059,9 +2150,9 @@ std::string_view next_tag_word(std::string_view tag, size_t& tstart) {
         size_t w2end = tag.find(' ', tend + 1);
         if (w2end == std::string_view::npos) w2end = tag.size();
         word = tag.substr(tstart, w2end - tstart);
-        tstart = w2end + 1;
+        tstart = (w2end < tag.size()) ? w2end + 1 : tag.size();
     } else {
-        tstart = tend + 1;
+        tstart = (tend < tag.size()) ? tend + 1 : tag.size();
     }
     return word;
 }
@@ -2072,7 +2163,8 @@ std::string_view next_tag_word(std::string_view tag, size_t& tstart) {
 // =====================================================================
 
 // Python Style.parse on a full definition: whitespace-separated words, each
-// applied in order; "on <color>" counts as one spec (background).
+// applied in order; "on <color>" counts as one spec (background). A whole
+// definition of "none" is the null style; "link <url>" sets the hyperlink.
 Style parse_style_def(std::string_view definition) {
     Style out;
     size_t pos = 0;
@@ -2086,8 +2178,24 @@ Style parse_style_def(std::string_view definition) {
         word = definition.substr(pos, end - pos);
         pos = end;
     };
+    {
+        // Python: if style_definition.strip() == "none" -> Style.null().
+        size_t a = 0, b = definition.size();
+        while (a < b && (definition[a] == ' ' || definition[a] == '\t')) ++a;
+        while (b > a && (definition[b - 1] == ' ' || definition[b - 1] == '\t')) --b;
+        if (definition.compare(a, b - a, "none") == 0) return out;
+    }
     std::string_view word;
     while (next_word(word), !word.empty()) {
+        if (word == "link") {
+            // Python: link = next(words, ""); empty -> URL expected error.
+            std::string_view url;
+            next_word(url);
+            if (url.empty())
+                throw StyleSyntaxError("URL expected after 'link'");
+            out.link = std::string(url);
+            continue;
+        }
         if (word == "on") {
             std::string_view color;
             next_word(color);
@@ -2548,10 +2656,51 @@ std::vector<Segment> parse_markup(std::string_view sv, std::string_view style,
     };
 
     auto apply_tag_open = [&](std::string_view tag) {
+        // Python Tag: name, parameters = tag_text.partition("="); str(tag)
+        // = "name" or "name parameters". Closing tags match by NAME (the
+        // part before the first '='), and Style.parse sees the words.
+        const size_t eq = tag.find('=');
+        const std::string_view name_part =
+            (eq == std::string_view::npos) ? tag : tag.substr(0, eq);
+        std::string norm = std::string(tag);
+        if (eq != std::string_view::npos) norm[eq] = ' ';
+        // The whole tag "none" is the null style (no-op).
+        size_t ts = 0, te = norm.size();
+        while (ts < te && norm[ts] == ' ') ++ts;
+        while (te > ts && norm[te - 1] == ' ') --te;
+        if (te - ts == 4 && norm.compare(ts, 4, "none") == 0) {
+            stack.push_back({stack.back().style, std::string(name_part)});
+            return;
+        }
         Style next_st = stack.back().style;
+        std::string frame_name;  // Python closes by tag NAME ("link")
+        bool null_style = false;
         size_t tstart = 0;
-        while (tstart < tag.size()) apply_tag(next_tag_word(tag, tstart), next_st);
-        stack.push_back({next_st, canon_tag_name(tag)});
+        while (tstart < norm.size()) {
+            std::string_view w = next_tag_word(norm, tstart);
+            if (w == "link") {
+                // Python Style.parse: link = next word; empty -> the whole
+                // style fails (see below).
+                std::string_view url = next_tag_word(norm, tstart);
+                if (url.empty()) {
+                    null_style = true;
+                    break;
+                }
+                next_st.link = std::string(url);
+                frame_name = "link";
+                continue;
+            }
+            if (!apply_tag(w, next_st)) {
+                // Python: markup span styles resolve via
+                // console.get_style(style, default=Style.null()) — ANY
+                // failing word nulls the WHOLE span style (no error).
+                null_style = true;
+                break;
+            }
+        }
+        if (null_style) next_st = Style{};
+        if (frame_name.empty()) frame_name = canon_tag_name(name_part);
+        stack.push_back({next_st, frame_name});
     };
     auto apply_tag_close = [&](std::string_view tag, size_t tag_pos) {
         std::string_view name = tag.substr(1);

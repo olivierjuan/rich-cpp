@@ -84,6 +84,7 @@ TEST_CASES = [
     "print_opts",
     "live_tty",
     "parity_extras",
+    "parity_api2",
 ]
 
 # Per-test piped stdin for the C++ runner (the Python oracle scripts its

@@ -12,6 +12,11 @@ from rich.align import Align
 from rich.constrain import Constrain
 from rich import box
 from rich.layout import Layout
+from rich.color import parse_rgb_hex
+from rich.markup import render as render_markup
+from rich.segment import Segment, SegmentLines
+from rich.style import Style
+from rich.syntax import Syntax
 
 def generate_python_oracle(test_name: str) -> str:
     sink = io.StringIO()
@@ -137,18 +142,50 @@ def generate_python_oracle(test_name: str) -> str:
     elif test_name == "export_svg":
         # SVG terminal snapshot: styled markup line + plain line. The default
         # unique_id is derived deterministically (adler32 of segment reprs +
-        # title), so output is byte-comparable.
+        # title), so output is byte-comparable. Covers: default theme,
+        # clear=True (second export renders an empty terminal), MONOKAI
+        # theme, strike (line-through CSS), and a link style (no SVG effect).
+        from rich.terminal_theme import MONOKAI
+
+        def _content(c2):
+            c2.print("[bold red]Hello[/] [on blue]colored[/] [reverse]reversed[/] [dim]dim[/] [italic]it[/] [underline]ul[/]")
+            c2.print("[strike]gone[/strike] [link=https://a.b]site[/link]")
+            c2.print("plain")
+
         c2 = Console(file=sink, width=80, record=True, legacy_windows=False)
-        c2.print("[bold red]Hello[/] [on blue]colored[/] [reverse]reversed[/] [dim]dim[/] [italic]it[/] [underline]ul[/]")
-        c2.print("plain")
-        return c2.export_svg(title="Rich")
+        _content(c2)
+        svg_default = c2.export_svg(title="Rich")
+        svg_cleared = c2.export_svg(title="Rich")  # buffer cleared by export
+        c3 = Console(file=sink, width=80, record=True, legacy_windows=False)
+        _content(c3)
+        svg_mono = c3.export_svg(title="Rich", unique_id="mono", theme=MONOKAI)
+        return svg_default + "\n===\n" + svg_cleared + "\n===\n" + svg_mono
     elif test_name == "export_html":
         # HTML terminal snapshot: same styled markup + plain content as the
         # export_svg case, exported with default options (class-based styles).
+        # Covers: default theme, clear=True, DIMMED_MONOKAI theme (class +
+        # inline modes), strike (absent in HTML CSS), link styles (<a> tags).
+        from rich.terminal_theme import DIMMED_MONOKAI
+
+        def _content(c2):
+            c2.print("[bold red]Hello[/] [on blue]colored[/] [reverse]reversed[/] [dim]dim[/] [italic]it[/] [underline]ul[/]")
+            c2.print("[strike]gone[/strike] [link=https://a.b]site[/link]")
+            c2.print("plain")
+
         c2 = Console(file=sink, width=80, record=True, legacy_windows=False)
-        c2.print("[bold red]Hello[/] [on blue]colored[/] [reverse]reversed[/] [dim]dim[/] [italic]it[/] [underline]ul[/]")
-        c2.print("plain")
-        return c2.export_html()
+        _content(c2)
+        html_default = c2.export_html()
+        html_cleared = c2.export_html()  # buffer cleared by export
+        c3 = Console(file=sink, width=80, record=True, legacy_windows=False)
+        _content(c3)
+        html_mono = c3.export_html(theme=DIMMED_MONOKAI)
+        c4 = Console(file=sink, width=80, record=True, legacy_windows=False)
+        _content(c4)
+        html_mono_inline = c4.export_html(theme=DIMMED_MONOKAI, inline_styles=True)
+        return (
+            html_default + "\n===\n" + html_cleared + "\n===\n"
+            + html_mono + "\n===\n" + html_mono_inline
+        )
     elif test_name == "emoji_basic":
         # Emoji shortcode replacement: known codes, unknown code left verbatim,
         # variant suffixes, inside markup tags.
@@ -201,7 +238,6 @@ def generate_python_oracle(test_name: str) -> str:
         c2.print(JSON('{"u": "\\u6f22\\u5b57", "n": NaN, "inf": Infinity}'))
         return c2.export_text()
     elif test_name == "syntax_basic":
-        from rich.syntax import Syntax
         py_code = ("def fib(n):\n"
                    '    """Return the nth Fibonacci number."""\n'
                    "    if n <= 1:\n"
@@ -1553,7 +1589,6 @@ def generate_python_oracle(test_name: str) -> str:
         # the set_live/clear_live stack. (Console/Text/Live come from the
         # module imports.)
         from rich.errors import NoAltScreen
-        from rich.segment import Segment
 
         sink = io.StringIO()
         c = Console(file=sink, width=60, record=True, legacy_windows=False,
@@ -1758,7 +1793,6 @@ def generate_python_oracle(test_name: str) -> str:
         # styles, and the full option surface (word_wrap, tab_size,
         # line_range, highlight_lines, code_width, indent_guides, dedent,
         # background_color, unknown-lexer fallback).
-        from rich.syntax import Syntax
 
         sink2 = io.StringIO()
         c2 = Console(file=sink2, width=60, height=25, force_terminal=True,
@@ -2124,9 +2158,6 @@ def generate_python_oracle(test_name: str) -> str:
             NoAltScreen,
             StyleSyntaxError,
         )
-        from rich.markup import render as render_markup
-        from rich.style import Style
-        from rich.syntax import Syntax
 
         out = io.StringIO()
         w = out.write
@@ -2247,6 +2278,87 @@ def generate_python_oracle(test_name: str) -> str:
         w(render_markup("hi :smile:", emoji_variant="emoji").plain + "\n")
         w(str(ColorSystem.STANDARD.value) + "|" +
           str(ColorSystem.WINDOWS.value) + "\n")
+        return out.getvalue()
+    elif test_name == "parity_api2":
+        # Parity-audit API surface: Style.parse link/none, markup
+        # link=/strike/strict tag words, SegmentLines, Layout
+        # add_split/children, parse_rgb_hex.
+
+        out = io.StringIO()
+        w = out.write
+
+        def err(f):
+            try:
+                f()
+                return "<no error>"
+            except Exception as e:
+                return f"{type(e).__name__}: {e}"
+
+        def msg(f):
+            try:
+                f()
+                return "<no error>"
+            except Exception as e:
+                return str(e)
+
+        # (1) Style.parse: link + whole-definition none
+        w(repr(Style.parse("link https://a.b/path?q=1")))
+        w("\n")
+        w(repr(Style.parse("none")))
+        w("\n")
+        w(repr(Style.parse("bold link https://x")))
+        w("\n")
+        w(err(lambda: Style.parse("link")))
+        w("\n")
+        w(err(lambda: Style.parse("red none")))
+        w("\n")
+        w("===\n")
+        # (2) markup: link= and strike; invalid span styles silently null
+        # (Python resolves span styles via get_style(style,
+        # default=Style.null())); unmatched close tags raise MarkupError.
+        sink = io.StringIO()
+        c = Console(file=sink, width=60, legacy_windows=False, no_color=True)
+        c.print("[link=https://a.b]site[/link] [strike]gone[/strike]")
+        w(sink.getvalue())
+        sink2 = io.StringIO()
+        c2 = Console(file=sink2, width=60, legacy_windows=False, no_color=True)
+        c2.print("[bold nopecolor]x[/bold nopecolor] [nopecolor]hi[/nopecolor] "
+                 "[link]k[/link] [none]z[/none]")
+        w(sink2.getvalue())
+        w(err(lambda: render_markup("hi[/italic]")))
+        w("\n")
+        w("===\n")
+        # (3) SegmentLines (print appends no end for non-text renderables)
+        sink3 = io.StringIO()
+        c3 = Console(file=sink3, width=20, legacy_windows=False, no_color=True)
+        c3.print(SegmentLines([[Segment("ab", Style(bold=True)), Segment("cd")]],
+                              new_lines=False))
+        c3.print(SegmentLines([[Segment("xy", Style(bold=True))],
+                               [Segment("zw")]], new_lines=True))
+        w(sink3.getvalue())
+        w("===\n")
+        # (4) Layout: split_row + add_split + visible children
+        root = Layout()
+        left = Layout(Text("L"), name="left", size=20)
+        right = Layout(Text("R"), name="right")
+        root.split_row(left, right)
+        extra = Layout(Text("E"), name="extra")
+        root.add_split(extra)
+        w(repr([ch.name for ch in root.children]))
+        w("\n")
+        sink4 = io.StringIO()
+        c4 = Console(file=sink4, width=60, height=5, legacy_windows=False,
+                     no_color=True)
+        c4.print(root)
+        w(sink4.getvalue())
+        w("===\n")
+        # (5) parse_rgb_hex (message-only errors: C++ exception types differ)
+        w(repr(parse_rgb_hex("ff8000")))
+        w("\n")
+        w(msg(lambda: parse_rgb_hex("zz1100")))
+        w("\n")
+        w(msg(lambda: parse_rgb_hex("ff800")))
+        w("\n")
         return out.getvalue()
     return c.export_text()
 

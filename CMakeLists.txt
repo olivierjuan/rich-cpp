@@ -19,9 +19,6 @@ add_subdirectory(src/rich-cpp/panel)
 add_executable(run_quick src/rich-cpp/core/quick.cpp)
 target_link_libraries(run_quick PRIVATE rich_core panel)
 
-add_executable(run_columns src/rich-cpp/examples/columns_demo.cpp)
-target_link_libraries(run_columns PRIVATE rich_core panel)
-
 # Oracle validation test runner
 add_executable(test_runner src/rich-cpp/tests/test_runner.cpp)
 target_link_libraries(test_runner PRIVATE rich_core panel)

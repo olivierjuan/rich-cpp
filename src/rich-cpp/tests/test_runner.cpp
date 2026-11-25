@@ -28,6 +28,7 @@
 #include <highlight/Syntax.h>
 #include <markdown/Markdown.h>
 #include <RichPrint.h>
+#include <Svg.h>
 #include <cassert>
 #include <iostream>
 #include <sstream>
@@ -258,22 +259,48 @@ int main(int argc, char* argv[]) {
         for (const auto& s : segs) std::cout << s.text;
         return 0;
     } else if (test_name == "export_svg") {
-        // SVG terminal snapshot: styled markup line + plain line, mirroring the
-        // Python oracle (record=True, width=80, title="Rich").
+        // SVG terminal snapshot: styled markup + strike + link + plain,
+        // mirroring the Python oracle (record=True, width=80).
+        // Covers: default theme, clear=True (second export renders an empty
+        // terminal), MONOKAI theme, line-through CSS.
         rich::ConsoleOptions svg_opts{.width = 80, .record = true, .legacy_windows = false};
         rich::Console svg_console(oss, svg_opts);
         svg_console.print("[bold red]Hello[/] [on blue]colored[/] [reverse]reversed[/] [dim]dim[/] [italic]it[/] [underline]ul[/]");
+        svg_console.print("[strike]gone[/strike] [link=https://a.b]site[/link]");
         svg_console.print("plain");
         std::cout << svg_console.export_svg("Rich");
+        std::cout << "\n===\n" << svg_console.export_svg("Rich");
+        rich::Console svg_mono(oss, svg_opts);
+        svg_mono.print("[bold red]Hello[/] [on blue]colored[/] [reverse]reversed[/] [dim]dim[/] [italic]it[/] [underline]ul[/]");
+        svg_mono.print("[strike]gone[/strike] [link=https://a.b]site[/link]");
+        svg_mono.print("plain");
+        std::cout << "\n===\n"
+                  << svg_mono.export_svg("Rich", "mono",
+                                         &rich::terminal_theme::kMonokai());
         return 0;
     } else if (test_name == "export_html") {
-        // HTML snapshot of the same styled markup + plain content as the
-        // export_svg case, default options (class-based styles).
+        // HTML snapshot of the same content as the export_svg case
+        // (default options, class-based styles), plus clear=True and
+        // DIMMED_MONOKAI theme (class + inline modes).
         rich::ConsoleOptions h_opts{.width = 80, .record = true, .legacy_windows = false};
         rich::Console hc(oss, h_opts);
         hc.print("[bold red]Hello[/] [on blue]colored[/] [reverse]reversed[/] [dim]dim[/] [italic]it[/] [underline]ul[/]");
+        hc.print("[strike]gone[/strike] [link=https://a.b]site[/link]");
         hc.print("plain");
         std::cout << hc.export_html();
+        std::cout << "\n===\n" << hc.export_html();
+        rich::Console hm(oss, h_opts);
+        hm.print("[bold red]Hello[/] [on blue]colored[/] [reverse]reversed[/] [dim]dim[/] [italic]it[/] [underline]ul[/]");
+        hm.print("[strike]gone[/strike] [link=https://a.b]site[/link]");
+        hm.print("plain");
+        std::cout << "\n===\n"
+                  << hm.export_html(false, &rich::terminal_theme::kDimmedMonokai());
+        rich::Console hi(oss, h_opts);
+        hi.print("[bold red]Hello[/] [on blue]colored[/] [reverse]reversed[/] [dim]dim[/] [italic]it[/] [underline]ul[/]");
+        hi.print("[strike]gone[/strike] [link=https://a.b]site[/link]");
+        hi.print("plain");
+        std::cout << "\n===\n"
+                  << hi.export_html(true, &rich::terminal_theme::kDimmedMonokai());
         return 0;
     } else if (test_name == "emoji_basic") {
         rich::ConsoleOptions e_opts{.width = 80, .record = true, .legacy_windows = false};
@@ -586,12 +613,12 @@ int main(int argc, char* argv[]) {
             o.line_no = line;
             return o;
         };
-        lc.log({std::string_view("hello world"), std::string_view("42")}, lo(396));
-        lc.log({std::string_view("hello world"), std::string_view("42")}, lo(397));
-        lc.log({std::string_view("[red]styled[/] message")}, lo(398));
+        lc.log({std::string_view("hello world"), std::string_view("42")}, lo(432));
+        lc.log({std::string_view("hello world"), std::string_view("42")}, lo(433));
+        lc.log({std::string_view("[red]styled[/] message")}, lo(434));
         const std::string fifty(50, 'a');
-        lc.log({std::string_view(fifty)}, lo(399));
-        lc.log({}, lo(400));
+        lc.log({std::string_view(fifty)}, lo(435));
+        lc.log({}, lo(436));
         std::cout << lc.export_text();
         return 0;
     } else if (test_name == "log_sgr") {
@@ -3353,6 +3380,145 @@ int main(int argc, char* argv[]) {
                    "|" +
                    std::to_string(static_cast<int>(rich::ColorSystem::Windows)) +
                    "\n";
+        }
+        std::cout << out;
+        return 0;
+    } else if (test_name == "parity_api2") {
+        // Parity-audit API surface: Style.parse link/none, markup
+        // link=/strike/strict tag words, SegmentLines, Layout
+        // add_split/children, parse_rgb_hex.
+        auto style_repr = [](std::string_view def) {
+            try {
+                return rich::svg::py_repr_style(rich::parse_style_def(def));
+            } catch (const rich::StyleSyntaxError& e) {
+                return std::string("StyleSyntaxError: ") + e.what();
+            } catch (const std::invalid_argument& e) {
+                return std::string("ValueError: ") + e.what();
+            }
+        };
+        auto markup_err = [](std::string_view m) {
+            try {
+                (void)rich::parse_markup(m, std::string_view(), false,
+                                         std::string_view());
+                return std::string("<no error>");
+            } catch (const rich::MarkupError& e) {
+                return std::string("MarkupError: ") + e.what();
+            }
+        };
+        std::string out;
+        // (1) Style.parse: link + whole-definition none
+        out += style_repr("link https://a.b/path?q=1") + "\n";
+        out += style_repr("none") + "\n";
+        out += style_repr("bold link https://x") + "\n";
+        out += style_repr("link") + "\n";
+        out += style_repr("red none") + "\n";
+        out += "===\n";
+        // (2) markup: link= and strike; invalid span styles silently null
+        // (get_style default=Style.null()); unmatched close tags raise
+        // MarkupError.
+        {
+            std::ostringstream ss;
+            rich::ConsoleOptions oc{.width = 60, .legacy_windows = false,
+                                    .no_color = true};
+            rich::Console con(ss, oc);
+            con.print(std::string("[link=https://a.b]site[/link] "
+                                  "[strike]gone[/strike]"));
+            out += ss.str();
+        }
+        {
+            std::ostringstream ss2;
+            rich::ConsoleOptions oc2{.width = 60, .legacy_windows = false,
+                                     .no_color = true};
+            rich::Console con2(ss2, oc2);
+            con2.print(std::string("[bold nopecolor]x[/bold nopecolor] "
+                                   "[nopecolor]hi[/nopecolor] [link]k[/link] "
+                                   "[none]z[/none]"));
+            out += ss2.str();
+        }
+        out += markup_err("hi[/italic]") + "\n";
+        out += "===\n";
+        // (3) SegmentLines (print appends no end for non-text renderables)
+        {
+            std::ostringstream ss3;
+            rich::ConsoleOptions oc3{.width = 20, .legacy_windows = false,
+                                     .no_color = true};
+            rich::Console con3(ss3, oc3);
+            {
+                rich::Style bold;
+                bold.bold = true;
+                std::vector<std::vector<rich::Segment>> lines{
+                    std::vector<rich::Segment>{rich::Segment{"ab", bold},
+                                               rich::Segment{"cd", {}}}};
+                rich::SegmentLines sl;
+                sl.lines = lines;
+                sl.new_lines = false;
+                con3.print(rich::AnyRenderable(sl));
+            }
+            {
+                rich::Style bold;
+                bold.bold = true;
+                std::vector<std::vector<rich::Segment>> lines{
+                    std::vector<rich::Segment>{rich::Segment{"xy", bold}},
+                    std::vector<rich::Segment>{rich::Segment{"zw", {}}}};
+                rich::SegmentLines sl;
+                sl.lines = lines;
+                sl.new_lines = true;
+                con3.print(rich::AnyRenderable(sl));
+            }
+            out += ss3.str();
+        }
+        out += "===\n";
+        // (4) Layout: split_row + add_split + visible children
+        {
+            rich::layout::LayoutOptions lopts;
+            lopts.name = "left";
+            lopts.size = 20;
+            rich::layout::Layout left(
+                rich::AnyRenderable(rich::text::Text("L")), lopts);
+            rich::layout::LayoutOptions ropts;
+            ropts.name = "right";
+            rich::layout::Layout right(
+                rich::AnyRenderable(rich::text::Text("R")), ropts);
+            rich::layout::LayoutOptions eopts;
+            eopts.name = "extra";
+            rich::layout::Layout extra(
+                rich::AnyRenderable(rich::text::Text("E")), eopts);
+            rich::layout::Layout root;
+            root.split_row(std::vector<rich::layout::Layout>{left, right});
+            root.add_split(std::vector<rich::layout::Layout>{extra});
+            std::string names = "[";
+            bool first = true;
+            for (const auto& ch : root.visible_children()) {
+                if (!first) names += ", ";
+                first = false;
+                names += "'" + ch->name() + "'";
+            }
+            names += "]";
+            out += names + "\n";
+            std::ostringstream ss4;
+            rich::ConsoleOptions oc4{.width = 60, .height = 5,
+                                     .legacy_windows = false, .no_color = true};
+            rich::Console con4(ss4, oc4);
+            con4.print(rich::AnyRenderable(root));
+            out += ss4.str();
+        }
+        out += "===\n";
+        // (5) parse_rgb_hex (message-only errors: Python type names differ)
+        {
+            auto ct = rich::parse_rgb_hex("ff8000");
+            out += "ColorTriplet(red=" + std::to_string(ct.r) +
+                   ", green=" + std::to_string(ct.g) + ", blue=" +
+                   std::to_string(ct.b) + ")\n";
+            auto rgb_err = [](const std::string& s) {
+                try {
+                    (void)rich::parse_rgb_hex(s);
+                    return std::string("<no error>");
+                } catch (const std::invalid_argument& e) {
+                    return std::string(e.what());
+                }
+            };
+            out += rgb_err("zz1100") + "\n";
+            out += rgb_err("ff800") + "\n";
         }
         std::cout << out;
         return 0;
