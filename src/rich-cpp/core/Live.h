@@ -34,7 +34,7 @@
 // atomically (single flush), so user threads can update from anywhere.
 
 #include <rich_core.h>
-#include <unicode/Unicode.h>
+#include <unicode/unicode.h>
 
 #include <atomic>
 #include <chrono>

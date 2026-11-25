@@ -21,8 +21,8 @@
 // Spans store codepoint offsets: Python Span.start/end are indices into
 // the text's characters (len(self)), not UTF-8 bytes.
 #include <rich_core.h>
-#include <unicode/Unicode.h>
-#include "Regex.h"
+#include <unicode/unicode.h>
+#include "regex.h"
 #include "rich_export.h"
 
 #include <string>

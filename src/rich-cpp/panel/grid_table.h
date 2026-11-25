@@ -17,7 +17,7 @@
 // width, which is why short items sit at left/right/center in wide columns.
 
 #include <rich_core.h>
-#include <unicode/Unicode.h>
+#include <unicode/unicode.h>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

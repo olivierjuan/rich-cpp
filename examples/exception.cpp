@@ -8,15 +8,15 @@
 //     equivalent (no source lines / local variables available) and are
 //     ignored.
 #include <rich_core.h>
-#include <panel/Panel.h>
+#include <panel/panel.h>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include <Text.h>
-#include <traceback/Traceback.h>
+#include <text.h>
+#include <traceback/traceback.h>
 
 static std::string py_float(double v) {
   if (v == std::floor(v) && std::fabs(v) < 1e15) {

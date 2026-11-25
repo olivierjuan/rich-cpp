@@ -1,8 +1,8 @@
 #pragma once
 // rich-cpp — pygments-compatible regex lexer engine (FEATURE_MATRIX row 64).
 //
-// Data tables live in SyntaxLexers.h (69 regex lexers, generated from
-// pygments' processed state machines) and SyntaxThemes.h (32 themes,
+// Data tables live in syntax_lexers.h (69 regex lexers, generated from
+// pygments' processed state machines) and syntax_themes.h (32 themes,
 // generated from pygments styles). This file implements:
 //   * a backtracking regex matcher with Python `re` semantics (leftmost-
 //     first alternation, greedy/lazy quantifiers, capturing groups,
@@ -24,7 +24,7 @@
 // 0x2000-0x2BFF, 0x3000-0x303F, 0xFE00-0xFE52, 0xFF01-0xFFFF; \d is
 // ASCII digits; \s is the standard Unicode whitespace set).
 
-#include "SyntaxLexers.h"
+#include "syntax_lexers.h"
 
 #include <algorithm>
 #include <cctype>

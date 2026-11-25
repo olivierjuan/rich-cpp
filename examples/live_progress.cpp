@@ -5,13 +5,13 @@
 // rendered directly with the grid engine (rich::grid_detail::render_grid_table)
 // through a small renderable.
 #include <rich_core.h>
-#include <panel/Panel.h>
-#include <panel/Padding.h>
-#include <panel/GridTable.h>
+#include <panel/panel.h>
+#include <panel/padding.h>
+#include <panel/grid_table.h>
 #include <string>
 #include <vector>
-#include <progress/Progress.h>
-#include <Live.h>
+#include <progress/progress.h>
+#include <live.h>
 #include "example_util.h"
 
 using rich::progress::Progress;

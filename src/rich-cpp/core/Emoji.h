@@ -10,9 +10,9 @@
 //     and appends U+FE0F / U+FE0E to the matched emoji.
 //   - The name part stops at the first closing ':' (no whitespace allowed
 //   inside).
-// The table lives in the generated EmojiTable.h (Python-parity, 3608 entries).
+// The table lives in the generated emoji_table.h (Python-parity, 3608 entries).
 #include <rich_core.h>
-#include "EmojiTable.h"
+#include "emoji_table.h"
 
 #include <stdexcept>
 #include <string>

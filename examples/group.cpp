@@ -1,6 +1,6 @@
 // Counterpart of rich/examples/group.py
 #include <rich_core.h>
-#include <panel/Panel.h>
+#include <panel/panel.h>
 
 int main() {
   rich::Console console;

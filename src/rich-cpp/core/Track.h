@@ -19,7 +19,7 @@
 // Determinism: like ProgressTracker, the clock is injected via nanoseconds
 // (default steady_clock); oracle tests use fixed values.
 
-#include <ProgressTracker.h>
+#include <progress_tracker.h>
 
 #include <chrono>
 #include <cstddef>

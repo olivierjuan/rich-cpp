@@ -1,7 +1,7 @@
 #pragma once
 #include <rich_core.h>
 #include <box.h>
-#include <unicode/Unicode.h>
+#include <unicode/unicode.h>
 #include <algorithm>
 #include <string>
 #include <sstream>

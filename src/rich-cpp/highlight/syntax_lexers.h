@@ -1,7 +1,7 @@
 #pragma once
 // AUTO-GENERATED from pygments (rich venv) — do not edit.
 // Generator: build/gen_syntax.py (kept out of the tree, per the
-// EmojiTable.h convention).
+// emoji_table.h convention).
 
 #include <string_view>
 

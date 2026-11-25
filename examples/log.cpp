@@ -6,13 +6,13 @@
 //   - log_locals=True captures Python caller locals; here the locals are
 //     given explicitly via LogOptions.locals (ScopeRenderable).
 #include <rich_core.h>
-#include <scope/Scope.h>
+#include <scope/scope.h>
 #include <map>
 #include <string>
 #include <tuple>
 #include <vector>
-#include <Pretty.h>
-#include <Highlighter.h>
+#include <pretty.h>
+#include <highlighter.h>
 #include "example_util.h"
 
 using rich::pretty::Node;

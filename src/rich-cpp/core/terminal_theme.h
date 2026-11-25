@@ -6,7 +6,7 @@
 // SVG_EXPORT_THEME use 9 normal + 7 bright entries). Used by
 // Console.export_html / export_svg (theme= keyword) and their save_*
 // variants.
-#include "Palette.h"
+#include "palette.h"
 #include "rich_export.h"
 
 #include <cstdint>

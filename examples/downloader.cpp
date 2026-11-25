@@ -17,7 +17,7 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include <progress/Progress.h>
+#include <progress/progress.h>
 #include "example_util.h"
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN

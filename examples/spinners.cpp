@@ -5,14 +5,14 @@
 #include <rich_core.h>
 #include <algorithm>
 #include <memory>
-#include <panel/Columns.h>
-#include <panel/Panel.h>
+#include <panel/columns.h>
+#include <panel/panel.h>
 #include <string>
 #include <vector>
-#include <Text.h>
-#include <Live.h>
-#include <Status.h>
-#include <Repr.h>
+#include <text.h>
+#include <live.h>
+#include <status.h>
+#include <repr.h>
 #include "example_util.h"
 
 // All spinners as one renderable (Python: Columns([Spinner(name,

@@ -3,8 +3,8 @@
 // top/bottom 2, left/right 4; expand=False is emulated by Constrain at the
 // measured content width.
 #include <rich_core.h>
-#include <panel/Constrain.h>
-#include <panel/Padding.h>
+#include <panel/constrain.h>
+#include <panel/padding.h>
 
 int main() {
   rich::Console console;

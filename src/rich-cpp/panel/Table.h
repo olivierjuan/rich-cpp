@@ -1,4 +1,4 @@
-// panel/Table.h
+// panel/table.h
 //
 // rich.table.Table port (rich 15.0.0) — advanced parameters.
 //
@@ -54,8 +54,8 @@
 #pragma once
 #include <rich_core.h>
 #include <box.h>
-#include <unicode/Unicode.h>
-#include <Text.h>
+#include <unicode/unicode.h>
+#include <text.h>
 #include <algorithm>
 #include <cstdlib>
 #include <initializer_list>

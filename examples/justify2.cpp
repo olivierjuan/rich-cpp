@@ -1,7 +1,7 @@
 // Counterpart of rich/examples/justify2.py
 #include <rich_core.h>
-#include <panel/Align.h>
-#include <panel/Panel.h>
+#include <panel/align.h>
+#include <panel/panel.h>
 
 int main() {
   rich::Console console(std::cout, rich::ConsoleOptions{.width = 20});

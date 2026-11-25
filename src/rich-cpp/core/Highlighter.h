@@ -15,7 +15,7 @@
 // rich 15.0.0 (matrix row Notes).
 
 #include <rich_core.h>
-#include <Text.h>
+#include <text.h>
 #include <string>
 #include <string_view>
 #include <vector>

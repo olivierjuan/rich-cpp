@@ -5,7 +5,7 @@
 #include <rich_core.h>
 #include <map>
 #include <string>
-#include <Highlighter.h>
+#include <highlighter.h>
 
 int main() {
   rich::Console console;

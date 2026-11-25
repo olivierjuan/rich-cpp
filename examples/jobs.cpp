@@ -7,11 +7,11 @@
 //   - progress.reset(task, ...) is emulated with stop_task + update +
 //     start_task.
 #include <rich_core.h>
-#include <panel/Panel.h>
+#include <panel/panel.h>
 #include <string>
 #include <vector>
-#include <progress/Progress.h>
-#include <panel/Padding.h>
+#include <progress/progress.h>
+#include <panel/padding.h>
 #include "example_util.h"
 
 static void reset_task(rich::progress::Progress &progress,

@@ -1,8 +1,8 @@
 #pragma once
 #include <rich_core.h>
-#include <Repr.h>
-#include "Table.h"
-#include "Tree.h"
+#include <repr.h>
+#include "table.h"
+#include "tree.h"
 #include <algorithm>
 #include <cstdint>
 #include <functional>

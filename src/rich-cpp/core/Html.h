@@ -4,7 +4,7 @@
 // Mirrors rich/_export_format.py CONSOLE_HTML_FORMAT and the rendering in
 // console.py::export_html:
 //   - TerminalTheme palette (default: DEFAULT_TERMINAL_THEME, bg #ffffff,
-//     fg #000000, 16 ansi colors — see TerminalTheme.h).
+//     fg #000000, 16 ansi colors — see terminal_theme.h).
 //   - Segment.simplify (merge contiguous equal-style segments) then
 //     Segment.filter_control (no control segments are produced here).
 //   - html.escape(text, quote=True).
@@ -16,8 +16,8 @@
 //     empty rules (link-only styles) are assigned a number but omitted from
 //     the stylesheet.
 #include <rich_core.h>
-#include "Svg.h"
-#include "TerminalTheme.h"
+#include "svg.h"
+#include "terminal_theme.h"
 
 #include <string>
 #include <utility>

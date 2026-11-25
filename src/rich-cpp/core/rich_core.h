@@ -1,9 +1,9 @@
 #pragma once
 #include "rich_export.h"
-#include "Errors.h"
-#include "Palette.h"
-#include "Repr.h"
-#include "TerminalTheme.h"
+#include "errors.h"
+#include "palette.h"
+#include "repr.h"
+#include "terminal_theme.h"
 #include <string_view>
 #include <string>
 #include <vector>
@@ -961,8 +961,8 @@ private:
   std::string capture_buffer_;
 };
 
-// Forward decl (core/Status.h defines it; rich_core.h keeps the dependency
-// out of the header so Status.h can include it).
+// Forward decl (core/status.h defines it; rich_core.h keeps the dependency
+// out of the header so status.h can include it).
 namespace status {
 class Status;
 }
@@ -1278,10 +1278,10 @@ private:
   bool changed_{false};
 };
 
-// Core types above are complete here. The wrapping engine (Text.h) needs
+// Core types above are complete here. The wrapping engine (text.h) needs
 // Segment/Style/Options/Console defined, and the render helpers below need
-// the engine — so Text.h is pulled in at global scope between the two.
-// parse_markup is forward-declared: text::Text::from_markup (in Text.h)
+// the engine — so text.h is pulled in at global scope between the two.
+// parse_markup is forward-declared: text::Text::from_markup (in text.h)
 // calls it before its definition below. Python markup.render(markup, style,
 // emoji, emoji_variant): `style` is the base style under every span, `emoji`
 // gates :shortcode: replacement, `emoji_variant` the default -text/-emoji.
@@ -1290,7 +1290,7 @@ parse_markup(std::string_view sv, std::string_view style = "",
              bool emoji = true, std::string_view emoji_variant = "");
 } // namespace rich
 
-#include <Text.h>
+#include <text.h>
 
 namespace rich {
 
@@ -1374,7 +1374,7 @@ inline std::vector<Segment> render_markup(std::string_view sv,
 RICH_EXPORT std::string markup_escape(std::string_view sv);
 // Emoji shortcode replacement (":smile:" -> UTF-8 emoji), Python Rich
 // _emoji_replace parity. Defined in rich_core.cpp on top of the generated
-// EmojiTable.h (kept out of this header for compile times).
+// emoji_table.h (kept out of this header for compile times).
 RICH_EXPORT std::string emoji_replace(std::string_view text);
 inline std::vector<Segment> render_item(const StyledText &t, const Console &,
                                         const Options &opt) {

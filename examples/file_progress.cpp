@@ -3,13 +3,13 @@
 // Divergence: no network; the file is read locally. The file path comes
 // from argv[1] (default: this example's own source file).
 #include <rich_core.h>
-#include <progress/Progress.h>
+#include <progress/progress.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
 #include <string>
-#include <progress/Progress.h>
+#include <progress/progress.h>
 #include "example_util.h"
 
 int main(int argc, char **argv) {

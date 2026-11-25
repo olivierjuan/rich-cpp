@@ -1,19 +1,19 @@
 #include <rich_core.h>
 #include <box.h>
-#include <Text.h>
-#include <ProgressBar.h>
-#include <ProgressTracker.h>
-#include <Track.h>
-#include <Live.h>
-#include <Status.h>
-#include <panel/Panel.h>
-#include <panel/Padding.h>
-#include <panel/Align.h>
-#include <panel/Constrain.h>
-#include <panel/Table.h>
-#include <panel/Columns.h>
-#include <panel/Tree.h>
-#include <panel/Layout.h>
+#include <text.h>
+#include <progress_bar.h>
+#include <progress_tracker.h>
+#include <track.h>
+#include <live.h>
+#include <status.h>
+#include <panel/panel.h>
+#include <panel/padding.h>
+#include <panel/align.h>
+#include <panel/constrain.h>
+#include <panel/table.h>
+#include <panel/columns.h>
+#include <panel/tree.h>
+#include <panel/layout.h>
 #include <format>
 #include <iostream>
 #include <thread>
@@ -89,13 +89,13 @@ int main() {
   auto &src = project_tree.add("[bold bright_blue]core[/]");
   src.add("rich_core.h");
   src.add("box.h");
-  src.add("Text.h");
-  src.add("ProgressBar.h");
+  src.add("text.h");
+  src.add("progress_bar.h");
   auto &widgets = project_tree.add("[bold bright_blue]panel[/]");
-  widgets.add("Panel.h");
-  widgets.add("Table.h");
-  widgets.add("Columns.h");
-  widgets.add("Tree.h");
+  widgets.add("panel.h");
+  widgets.add("table.h");
+  widgets.add("columns.h");
+  widgets.add("tree.h");
   project_tree.add("[bold bright_yellow]CMakeLists.txt[/]");
   console.print(AnyRenderable(project_tree));
 

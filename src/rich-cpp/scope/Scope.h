@@ -17,8 +17,8 @@
 // C++ difference: Python's render_scope Pretty-prints the values itself;
 // C++ callers supply the value renderables (typically rich::pretty::pretty(v)).
 #include <rich_core.h>
-#include <unicode/Unicode.h>
-#include <panel/Panel.h>
+#include <unicode/unicode.h>
+#include <panel/panel.h>
 
 #include <algorithm>
 #include <cctype>

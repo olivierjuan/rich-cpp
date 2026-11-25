@@ -2,12 +2,12 @@
 // progress bar.
 // Usage: cp_progress SRC DST
 #include <rich_core.h>
-#include <progress/Progress.h>
+#include <progress/progress.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
-#include <progress/Progress.h>
+#include <progress/progress.h>
 #include "example_util.h"
 
 int main(int argc, char **argv) {

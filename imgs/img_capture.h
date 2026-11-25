@@ -6,7 +6,7 @@
 // defaults, reverse, dim blending), then dumped as JSON for a Python/PIL
 // rasterizer (build/imggen/render.py, gif.py).
 #include <rich_core.h>
-#include <Svg.h>
+#include <svg.h>
 #include <cstdint>
 #include <string>
 #include <vector>

@@ -10,9 +10,9 @@
 // rich.text.Text subset that rich.markdown relies on, incl. wrap/justify
 // semantics verified against the Python oracle).
 #include <rich_core.h>
-#include <Text.h>
-#include <highlight/Syntax.h>
-#include <unicode/Unicode.h>
+#include <text.h>
+#include <highlight/syntax.h>
+#include <unicode/unicode.h>
 
 #include <algorithm>
 #include <cstddef>

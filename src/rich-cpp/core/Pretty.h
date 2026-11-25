@@ -15,8 +15,8 @@
 //   - bool maps to Python's True/False and nullptr to None since this library
 //     targets Rich output parity.
 #include <rich_core.h>
-#include "Repr.h"
-#include "Text.h"
+#include "repr.h"
+#include "text.h"
 
 #include <algorithm>
 #include <array>

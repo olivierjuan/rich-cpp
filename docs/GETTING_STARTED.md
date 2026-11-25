@@ -9,5 +9,5 @@
 
 LLVM style. Format C++ files with `clang-format`; the root `.clang-format`
 pins the configuration (based on llvm-project's, `Standard: c++20`,
-include order preserved). Generated headers (`CellTable.h`, `EmojiTable.h`)
+include order preserved). Generated headers (`cell_table.h`, `emoji_table.h`)
 are auto-formatted by their generators in `scripts/`.

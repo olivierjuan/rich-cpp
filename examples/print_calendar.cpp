@@ -3,12 +3,12 @@
 // Usage: print_calendar YEAR
 #include <rich_core.h>
 #include <iostream>
-#include <panel/Align.h>
-#include <panel/Columns.h>
+#include <panel/align.h>
+#include <panel/columns.h>
 #include <string>
 #include <vector>
-#include <panel/Panel.h>
-#include <panel/Table.h>
+#include <panel/panel.h>
+#include <panel/table.h>
 #include <box.h>
 
 static const char *const month_names[] = {

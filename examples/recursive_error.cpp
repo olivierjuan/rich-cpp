@@ -4,13 +4,13 @@
 // is depth-controlled (25 levels, like the Python recursion limit scaled
 // down) and raises std::runtime_error with the RecursionError message.
 #include <rich_core.h>
-#include <panel/Panel.h>
+#include <panel/panel.h>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include <Text.h>
-#include <traceback/Traceback.h>
+#include <text.h>
+#include <traceback/traceback.h>
 
 static void foo(int n);
 

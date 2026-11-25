@@ -1,5 +1,5 @@
 // AUTO-GENERATED from pygments lexer filename patterns (rich venv) — do not
-// edit. Covers the lexers supported by the C++ port (see SyntaxLexers.h).
+// edit. Covers the lexers supported by the C++ port (see syntax_lexers.h).
 #pragma once
 
 namespace rich::pg {

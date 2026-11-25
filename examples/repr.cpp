@@ -5,7 +5,7 @@
 #include <rich_core.h>
 #include <string>
 #include <vector>
-#include <Pretty.h>
+#include <pretty.h>
 
 using rich::pretty::Node;
 

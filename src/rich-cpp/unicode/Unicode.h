@@ -1,9 +1,9 @@
 #pragma once
 // Terminal cell-width measurement, Python rich.cells parity.
 // Width data is generated from the installed Python rich unicode tables
-// (CellTable.h, regen via src/rich-cpp/scripts/cell_table_gen.py).
+// (cell_table.h, regen via src/rich-cpp/scripts/cell_table_gen.py).
 #include <rich_export.h>
-#include "CellTable.h"
+#include "cell_table.h"
 
 #include <algorithm>
 #include <cstddef>

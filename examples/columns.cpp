@@ -4,12 +4,12 @@
 // country) instead of an HTTP fetch. The raw-data print shows a compact
 // JSON array (Python prints the expanded list of dicts via pretty).
 #include <rich_core.h>
-#include <panel/Columns.h>
-#include <panel/Panel.h>
+#include <panel/columns.h>
+#include <panel/panel.h>
 #include <string>
 #include <vector>
-#include <Text.h>
-#include <panel/Padding.h>
+#include <text.h>
+#include <panel/padding.h>
 
 static const char *const first_names[] = {
     "Aiden", "Bella", "Carlos", "Dana",   "Ethan", "Fiona", "Gabriel", "Hana",

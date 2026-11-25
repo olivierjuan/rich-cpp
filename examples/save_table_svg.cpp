@@ -2,8 +2,8 @@
 // Divergence: no webbrowser equivalent — the path is printed only.
 #include <rich_core.h>
 #include <filesystem>
-#include <panel/Align.h>
-#include <panel/Table.h>
+#include <panel/align.h>
+#include <panel/table.h>
 
 int main() {
   rich::table::Table t("Star Wars Movies");

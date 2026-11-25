@@ -1,4 +1,4 @@
-"""Generate src/rich-cpp/unicode/CellTable.h from Python Rich's unicode data.
+"""Generate src/rich-cpp/unicode/cell_table.h from Python Rich's unicode data.
 
 Regenerate after upgrading the vendored/installed `rich` (dev-time only; the
 C++ library itself stays zero-dependency):
@@ -16,7 +16,7 @@ from pathlib import Path
 
 from rich._unicode_data import load
 
-OUT = Path(__file__).resolve().parents[1] / "src" / "rich-cpp" / "unicode" / "CellTable.h"
+OUT = Path(__file__).resolve().parents[1] / "src" / "rich-cpp" / "unicode" / "cell_table.h"
 
 
 def maybe_clang_format(path: Path) -> None:

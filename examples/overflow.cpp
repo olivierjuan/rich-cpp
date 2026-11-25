@@ -1,6 +1,6 @@
 // Counterpart of rich/examples/overflow.py
 #include <rich_core.h>
-#include <Text.h>
+#include <text.h>
 
 int main() {
   rich::Console console(std::cout, rich::ConsoleOptions{.width = 14});

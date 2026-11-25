@@ -1,8 +1,8 @@
 // Counterpart of rich/examples/export.py
 #include <rich_core.h>
 #include <fstream>
-#include <panel/Align.h>
-#include <panel/Table.h>
+#include <panel/align.h>
+#include <panel/table.h>
 
 static void print_table(rich::Console &console) {
   rich::table::Table t("Star Wars Movies");

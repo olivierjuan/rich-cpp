@@ -7,13 +7,13 @@
 //   - no rich.traceback.install in C++; the styled traceback is built here
 //     from traceback::capture_stack (same approach as exception.cpp).
 #include <rich_core.h>
-#include <panel/Panel.h>
+#include <panel/panel.h>
 #include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include <Text.h>
-#include <traceback/Traceback.h>
+#include <text.h>
+#include <traceback/traceback.h>
 
 static const std::vector<std::string> suppress_symbols = {"inner_click"};
 

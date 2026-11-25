@@ -20,13 +20,13 @@
 //   spinners   imgs/spinners.gif     every registered spinner, N frames
 //   status     imgs/status.gif       "Loading unicorns" spinner, N frames
 #include <rich_core.h>
-#include <Svg.h>
-#include <Status.h>
-#include <panel/Panel.h>
-#include <panel/Table.h>
-#include <panel/Tree.h>
-#include <progress/Progress.h>
-#include <Text.h>
+#include <svg.h>
+#include <status.h>
+#include <panel/panel.h>
+#include <panel/table.h>
+#include <panel/tree.h>
+#include <progress/progress.h>
+#include <text.h>
 #include <array>
 #include <fstream>
 #include <functional>

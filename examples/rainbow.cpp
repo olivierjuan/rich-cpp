@@ -1,8 +1,8 @@
 // Counterpart of rich/examples/rainbow.py
 #include <rich_core.h>
 #include <cstdlib>
-#include <Text.h>
-#include <Highlighter.h>
+#include <text.h>
+#include <highlighter.h>
 
 struct RainbowHighlighter : rich::Highlighter {
   void highlight(rich::text::Text &text) const override {

@@ -6,7 +6,7 @@
 #include <cstdlib>
 #include <string>
 #include <string_view>
-#include <unicode/Unicode.h>
+#include <unicode/unicode.h>
 
 namespace rich::repr {
 

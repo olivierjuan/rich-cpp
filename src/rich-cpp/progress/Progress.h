@@ -24,10 +24,10 @@
 // TextColumn/str cells get Column(no_wrap=True).
 
 #include <rich_core.h>
-#include <unicode/Unicode.h>
-#include <panel/GridTable.h>
-#include <Status.h>
-#include <Filesize.h>
+#include <unicode/unicode.h>
+#include <panel/grid_table.h>
+#include <status.h>
+#include <filesize.h>
 
 #include <algorithm>
 #include <cmath>

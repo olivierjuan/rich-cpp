@@ -30,10 +30,10 @@
 //   - sort mirrors Python: ascending (is_callable, name.strip('_').lower()).
 
 #include <rich_core.h>
-#include <Text.h>
-#include <Highlighter.h>
-#include <panel/Panel.h>
-#include <panel/Table.h>
+#include <text.h>
+#include <highlighter.h>
+#include <panel/panel.h>
+#include <panel/table.h>
 #include <algorithm>
 #include <cctype>
 #include <optional>

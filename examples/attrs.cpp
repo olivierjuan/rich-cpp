@@ -4,8 +4,8 @@
 // pretty<T> only covers scalar/vector/map/pair/tuple types). The "without
 // Rich" column is the compact repr, which Node::iter_tokens reproduces.
 #include <rich_core.h>
-#include <Pretty.h>
-#include <panel/Table.h>
+#include <pretty.h>
+#include <panel/table.h>
 #include <string>
 #include <vector>
 

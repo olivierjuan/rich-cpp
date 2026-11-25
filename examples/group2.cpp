@@ -1,7 +1,7 @@
 // Counterpart of rich/examples/group2.py — the @group() decorator as a
 // function returning a rich::Group.
 #include <rich_core.h>
-#include <panel/Panel.h>
+#include <panel/panel.h>
 
 rich::Group get_panels() {
   using rich::panel::PanelOptions;

@@ -10,18 +10,18 @@
 #include <rich_core.h>
 #include <ctime>
 #include <memory>
-#include <panel/Align.h>
-#include <panel/GridTable.h>
-#include <panel/Layout.h>
-#include <panel/Panel.h>
-#include <panel/Padding.h>
-#include <panel/Table.h>
-#include <highlight/Syntax.h>
+#include <panel/align.h>
+#include <panel/grid_table.h>
+#include <panel/layout.h>
+#include <panel/panel.h>
+#include <panel/padding.h>
+#include <panel/table.h>
+#include <highlight/syntax.h>
 #include <string>
 #include <vector>
-#include <progress/Progress.h>
+#include <progress/progress.h>
 #include <box.h>
-#include <Live.h>
+#include <live.h>
 #include "example_util.h"
 
 using rich::layout::Layout;

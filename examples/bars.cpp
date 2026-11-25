@@ -1,9 +1,9 @@
 // Counterpart of rich/examples/bars.py — render a sort-of circle with Bar.
 #include <rich_core.h>
-#include <Bar.h>
+#include <bar.h>
 #include <cmath>
 #include <cstdint>
-#include <panel/Align.h>
+#include <panel/align.h>
 
 int main() {
   rich::Console console;

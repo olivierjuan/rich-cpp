@@ -5,12 +5,12 @@
 // by the C++ TextColumn formatter; the fields are stored in the task
 // description instead.
 #include <rich_core.h>
-#include <panel/Panel.h>
+#include <panel/panel.h>
 #include <array>
 #include <string>
 #include <vector>
-#include <progress/Progress.h>
-#include <Live.h>
+#include <progress/progress.h>
+#include <live.h>
 #include "example_util.h"
 
 using rich::progress::Progress;

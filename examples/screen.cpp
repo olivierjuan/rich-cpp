@@ -1,7 +1,7 @@
 // Counterpart of rich/examples/screen.py — demonstration of Console.screen()
 #include <rich_core.h>
-#include <panel/Align.h>
-#include <panel/Panel.h>
+#include <panel/align.h>
+#include <panel/panel.h>
 #include "example_util.h"
 
 int main(int argc, char **argv) {

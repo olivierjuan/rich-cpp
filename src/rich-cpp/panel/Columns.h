@@ -1,8 +1,8 @@
 #pragma once
 #include <rich_core.h>
-#include <unicode/Unicode.h>
-#include <panel/GridTable.h>
-#include <panel/Constrain.h>
+#include <unicode/unicode.h>
+#include <panel/grid_table.h>
+#include <panel/constrain.h>
 #include <algorithm>
 #include <optional>
 #include <vector>

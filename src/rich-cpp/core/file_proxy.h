@@ -6,7 +6,7 @@
 // the buffer until the next newline or flush(). flush() prints the buffer
 // as-is (Python prints the raw string — markup parsing included).
 #include "rich_core.h"
-#include "Ansi.h"
+#include "ansi.h"
 #include <ostream>
 #include <string>
 #include <vector>

@@ -7,12 +7,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
-#include <panel/Table.h>
+#include <panel/table.h>
 #include <random>
 #include <string>
 #include <vector>
 #include <box.h>
-#include <Live.h>
+#include <live.h>
 #include "example_util.h"
 
 struct Process {

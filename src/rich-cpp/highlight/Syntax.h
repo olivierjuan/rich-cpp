@@ -4,10 +4,10 @@
 // Pipeline parity (rich/syntax.py, rich 15.0.0):
 //   _process_code (trailing \n if missing, dedent, expandtabs)
 //   -> pygments-compatible lexer: 69 generated regex lexers (see
-//      SyntaxLexers.h) + native JSON lexer, exact pygments state machine
-//      (highlight/Pygments.h); unknown lexer name -> plain text (rich's
+//      syntax_lexers.h) + native JSON lexer, exact pygments state machine
+//      (highlight/pygments.h); unknown lexer name -> plain text (rich's
 //      lexer property returns None on ClassNotFound)
-//   -> theme styles (generated Pygments themes, SyntaxThemes.h):
+//   -> theme styles (generated Pygments themes, syntax_themes.h):
 //      per-token style via style_for_token hierarchy walk; background =
 //      theme background unless SyntaxOptions.background_color overrides it
 //      (post-tokenization, like rich's text.stylize("on <color>"))
@@ -23,11 +23,11 @@
 // Continuation lines of a wrapped line carry the blank gutter.
 
 #include <rich_core.h>
-#include "Pygments.h"
-#include "SyntaxLexers.h"
-#include "SyntaxThemes.h"
-#include "SyntaxFileGuess.h"
-#include <Text.h>
+#include "pygments.h"
+#include "syntax_lexers.h"
+#include "syntax_themes.h"
+#include "syntax_file_guess.h"
+#include <text.h>
 #include <fstream>
 #include <istream>
 
@@ -772,7 +772,7 @@ inline constexpr std::string_view DEFAULT_THEME = "monokai";
 inline constexpr int NUMBERS_COLUMN_DEFAULT_PADDING = 2;
 
 // Python rich.syntax.SyntaxTheme — a theme view. C++: the generated
-// pygments theme tables (SyntaxThemes.h: name -> {token -> style} +
+// pygments theme tables (syntax_themes.h: name -> {token -> style} +
 // background) plus the two built-in ANSI themes.
 using SyntaxTheme = pg::PgTheme;
 
@@ -785,7 +785,7 @@ inline const SyntaxTheme *get_style_by_name(std::string_view name) {
 }
 
 // Python rich.syntax.ANSI_LIGHT / ANSI_DARK: the built-in ANSI terminal
-// themes (token -> rich style word list; see SyntaxThemes.h).
+// themes (token -> rich style word list; see syntax_themes.h).
 inline const pg::AnsiThemeEntry *ANSI_LIGHT(size_t *n_entries) {
   return pg::pg_find_ansi_theme("ansi_light", *n_entries);
 }
@@ -826,7 +826,7 @@ inline bool fnmatch_ci(std::string_view pat, std::string_view s) {
 
 // Python pygments.lexers.guess_lexer_for_filename (re-exported by
 // rich.syntax): match the file basename against the generated lexer
-// filename patterns (SyntaxFileGuess.h). A single match wins; several
+// filename patterns (syntax_file_guess.h). A single match wins; several
 // resolve by (primary pattern, pygments priority). nullopt when nothing
 // matches (Python raises ClassNotFound). Divergence: Python additionally
 // scores file CONTENT via lexer.analyse_text when several lexers match;

@@ -71,16 +71,16 @@ graph TD
 *Goal: Deliver full visual dashboard and structural composition capabilities.*
 
 ### 2.1 `Tree` Widget (`rich::tree::Tree`)
-- [x] **Hierarchical Data Visualization (`src/rich-cpp/panel/Tree.h`)**:
+- [x] **Hierarchical Data Visualization (`src/rich-cpp/panel/tree.h`)**:
   - Nested tree branches with guide glyphs (`├── `, `└── `, `│   `).
   - Arbitrary labels with inline markup parsing.
   - Verified bit-for-bit against Python Rich `Tree` (Oracle test `tree_basic`).
 
 ### 2.2 `Align` & `Constrain` Decorators
-- [x] **`Align` (`src/rich-cpp/panel/Align.h`)**: Wrapper to horizontally center, left-align, or right-align any renderable within console width.
+- [x] **`Align` (`src/rich-cpp/panel/align.h`)**: Wrapper to horizontally center, left-align, or right-align any renderable within console width.
   - Syntax: `panel(...) | align(Justify::Center)`
   - Line normalization + padding parity with Python `Align` (Oracle tests `align_center`, `align_right`, `align_left`).
-- [x] **`Constrain` (`src/rich-cpp/panel/Constrain.h`)**: Clamp maximum width of any nested renderable.
+- [x] **`Constrain` (`src/rich-cpp/panel/constrain.h`)**: Clamp maximum width of any nested renderable.
   - Syntax: `table | constrain(60)`
   - Verified bit-for-bit against Python `Constrain` (Oracle test `constrain_basic`).
 
@@ -90,7 +90,7 @@ graph TD
   - `layout.split_column(...)` (vertical division).
   - Proportional sizing via `ratio` (e.g. 1:2 split).
   - Fixed-size constraints (`size = 10`).
-- [x] **`Layout` (`src/rich-cpp/panel/Layout.h`)**: recursive region division via `split_row` / `split_column`, fixed `size` + proportional `ratio` distribution (Python `ratio_resolve` parity), named sub-layout lookup (`get("name")`). Verified bit-for-bit against Python Rich (Oracle tests `layout_row`, `layout_column`).
+- [x] **`Layout` (`src/rich-cpp/panel/layout.h`)**: recursive region division via `split_row` / `split_column`, fixed `size` + proportional `ratio` distribution (Python `ratio_resolve` parity), named sub-layout lookup (`get("name")`). Verified bit-for-bit against Python Rich (Oracle tests `layout_row`, `layout_column`).
 
 ---
 
@@ -98,17 +98,17 @@ graph TD
 *Goal: Support in-place terminal redraws, progress bars, and status spinners.*
 
 ### 3.1 Smooth Progress Bar (`rich::progress`)
-- [x] **Block Progress Bar (`src/rich-cpp/core/ProgressBar.h`)**:
+- [x] **Block Progress Bar (`src/rich-cpp/core/progress_bar.h`)**:
   - Fraction block characters: `█` (filled, bold green) and `░` (empty, dim).
   - Percentage indicator with aligned padding (bold cyan).
   - Oracle test: `progress_bar_basic` (0/25/50/75/100%, byte-exact).
-- [x] **Multi-Column Progress Tracker (`src/rich-cpp/core/ProgressTracker.h`)**:
+- [x] **Multi-Column Progress Tracker (`src/rich-cpp/core/progress_tracker.h`)**:
   - Half-cell bar rendering (`━`×N + optional `╸`) matching Python Rich's `ProgressBar` exactly.
   - Rolling-window speed estimation (30 s window, deque of `(timestamp, delta)` samples).
   - ETA estimator: `ceil(remaining / speed)` formatted as `H:MM:SS`; `-:--:--` when unknown.
   - Table.grid column-width algorithm for multi-task layout (bar preferred width 40, shrink-wrap).
   - Oracle tests: `progress_tracker` (frozen clock), `progress_speed` (advancing clock, speed 8.4 it/s, ETA `0:00:02`).
-- [x] **Range Tracking Adapter (`src/rich-cpp/core/Track.h`)**:
+- [x] **Range Tracking Adapter (`src/rich-cpp/core/track.h`)**:
   - `track(tracker, "desc")(range)` returns a `TrackRange` that ticks the task on each iteration.
   - Usage: `for (auto& x : track(tracker, "Processing")(items)) { ... }`
   - Verified: 100% / `0:00:00` on full loop; exception-safe mid-loop at 60%.
@@ -135,7 +135,7 @@ graph TD
 *All modules implemented with zero third-party C++ dependencies; `md4c`/`cpptrace` were never required.*
 
 ### 4.5 SVG Export (`rich::Console::export_svg`) *(Completed - Zero Dependencies)*
-- [x] **Terminal snapshot as SVG (`src/rich-cpp/core/Svg.h` + `rich_core.cpp`)**:
+- [x] **Terminal snapshot as SVG (`src/rich-cpp/core/svg.h` + `rich_core.cpp`)**:
   - Verbatim port of Python Rich's `CONSOLE_SVG_FORMAT` template (`_export_format.py`).
   - `SVG_EXPORT_THEME` palette (bg `#292929`, fg `#c5c8c6`, 16 ANSI colors), macOS window chrome (traffic lights, title).
   - Per-style CSS classes (`r1..rN`), background rects for bgcolor/reverse runs, dim blending, per-line clipPaths.
@@ -145,41 +145,41 @@ graph TD
 - [x] Oracle test: `export_svg` (styled markup line + plain line) — **21/21 byte-exact**.
 
 ### 4.6 Emoji Shortcodes (`rich::emoji_replace`) *(Completed - Zero Dependencies)*
-- [x] **Generated lookup table (`src/rich-cpp/core/EmojiTable.h`, 3608 entries)**:
+- [x] **Generated lookup table (`src/rich-cpp/core/emoji_table.h`, 3608 entries)**:
   - Regenerate with `.venv/Scripts/python.exe src/rich-cpp/scripts/emoji_gen.py` (dev-time only; the C++ library stays zero-dep).
   - Sorted by shortcode (binary-search lookup); values octal-escaped UTF-8 for encoding-independent compilation.
-- [x] **Replacement (`src/rich-cpp/core/Emoji.h`)**: `_emoji_replace` regex port — `:name:` → emoji (name lowercased), unknown codes left verbatim, `-emoji`/`-text` variant suffixes append U+FE0F/U+FE0E.
+- [x] **Replacement (`src/rich-cpp/core/emoji.h`)**: `_emoji_replace` regex port — `:name:` → emoji (name lowercased), unknown codes left verbatim, `-emoji`/`-text` variant suffixes append U+FE0F/U+FE0E.
 - [x] **Integration**: applied to every literal text chunk of `StyledText`/`parse_markup` (Python parity), so shortcodes work in plain prints and inside markup/panel titles/table cells.
 - [x] Oracle test: `emoji_basic` (known/unknown codes, variants, inside markup).
 
 ### 4.7 Pretty Print (`rich::pretty::pretty`) *(Layout-Parity Subset)*
-- [x] **Repr tree + expansion engine (`src/rich-cpp/core/Pretty.h`)**: port of Python `rich.pretty` `Node`/`_Line` — containers stay on one line while their token stream fits the console width, else expand (open brace line, children indented +4 with `,` separators, close brace line). Nested containers re-check independently.
+- [x] **Repr tree + expansion engine (`src/rich-cpp/core/pretty.h`)**: port of Python `rich.pretty` `Node`/`_Line` — containers stay on one line while their token stream fits the console width, else expand (open brace line, children indented +4 with `,` separators, close brace line). Nested containers re-check independently.
 - [x] **Portable types**: sequences (`vector`/`list`/`deque`/`array`), maps (`map`/`unordered_map`), `pair`/`tuple` (incl. 1-tuple trailing comma), `optional` (`None`), scalars with Python reprs (`True`/`False`/`None`, `str(float)`, quoted strings).
 - [x] Oracle tests: `pretty_list`, `pretty_dict` (inline + expanded + nested), `pretty_scalars`, `pretty_options`.
 - [ ] Not portable / pending: struct introspection, `ReprHighlighter` syntax coloring.
 
 ### 4.8 JSON Viewer (`rich::json::json`) *(Completed - Zero Dependencies)*
-- [x] **Recursive-descent parser (`src/rich-cpp/json/Json.h`)**: objects, arrays, strings (UTF-8 + `\uXXXX` escapes, surrogate pairs), numbers, booleans, null — no third-party libraries.
+- [x] **Recursive-descent parser (`src/rich-cpp/json/json.h`)**: objects, arrays, strings (UTF-8 + `\uXXXX` escapes, surrogate pairs), numbers, booleans, null — no third-party libraries.
 - [x] **Syntax-colored tree rendering** matching Python `rich.json.Json` layout (indentation, colors per JSON token kind).
 - [x] Oracle test: `json_basic` — byte-exact vs Python.
 
 ### 4.9 Syntax Highlighting (`rich::highlight::Syntax`) *(Completed - Zero Dependencies)*
-- [x] **Monokai theme + regex lexers** (`src/rich-cpp/highlight/Syntax.h`): `python`, `cpp`, `json`, `text` (plain) — no Tree-sitter, no grammar binaries.
+- [x] **Monokai theme + regex lexers** (`src/rich-cpp/highlight/syntax.h`): `python`, `cpp`, `json`, `text` (plain) — no Tree-sitter, no grammar binaries.
 - [x] `SyntaxOptions.padding` (line-number gutter + padding), line numbers optional.
 - [x] Oracle test: `syntax_basic` — byte-exact vs Python `rich.syntax.Syntax` (monokai).
 
 ### 4.10 Markdown (`rich::markdown::markdown`) *(Completed - Zero Dependencies)*
-- [x] **Zero-dep CommonMark subset** (`src/rich-cpp/markdown/Markdown.h`, ~1800 lines): headings (H1–H6, `#`-style), paragraphs, bullet/ordered lists (nested), block quotes, fenced code blocks (CommonMark indent-strip semantics), pipe tables, inline **bold**/*italic*/~~strike~~/`code`/links (OSC 8 or `text (url)`)/`<kbd>`.
+- [x] **Zero-dep CommonMark subset** (`src/rich-cpp/markdown/markdown.h`, ~1800 lines): headings (H1–H6, `#`-style), paragraphs, bullet/ordered lists (nested), block quotes, fenced code blocks (CommonMark indent-strip semantics), pipe tables, inline **bold**/*italic*/~~strike~~/`code`/links (OSC 8 or `text (url)`)/`<kbd>`.
 - [x] Theme table port (`markdown.code`, `h1`–`h4`, `link_url`, `kbd`, ...) as SGR styles; memory-safe element stack (flatten emit-then-recurse).
 - [x] **299 → 0 diff lines** across 12 probe documents (widths 80/40) vs Python ground truth.
 - [x] Oracle test: `markdown_basic` — byte-exact vs Python `rich.markdown.Markdown`.
 
 ### 4.11 HTML Export (`rich::Console::export_html`) *(Completed - Zero Dependencies)*
-- [x] **HTML terminal snapshot** (`src/rich-cpp/core/Html.h` + `rich_core.cpp`): `DEFAULT_TERMINAL_THEME` palette, class-based CSS rules (first-appearance order), truecolor blending for dim/reverse, per-line spans.
+- [x] **HTML terminal snapshot** (`src/rich-cpp/core/html.h` + `rich_core.cpp`): `DEFAULT_TERMINAL_THEME` palette, class-based CSS rules (first-appearance order), truecolor blending for dim/reverse, per-line spans.
 - [x] Oracle test: `export_html` — byte-exact vs Python.
 
 ### 4.12 Traceback (`rich::traceback`) *(Completed - Win32/DbgHelp, no third-party deps)*
-- [x] **Stack capture** (`src/rich-cpp/traceback/Traceback.h` / `traceback.cpp`): `capture_stack(max_frames, skip)` via Win32 `CaptureStackBackTrace`; non-Windows returns an empty list.
+- [x] **Stack capture** (`src/rich-cpp/traceback/traceback.h` / `traceback.cpp`): `capture_stack(max_frames, skip)` via Win32 `CaptureStackBackTrace`; non-Windows returns an empty list.
 - [x] **Module resolution** via psapi `K32EnumProcessModules` + `K32GetModuleBaseNameA`/`K32GetModuleFileNameExA` (DbgHelp's `SymGetModuleInfo64`/`SymEnumerateModules64` do not work on the local process).
 - [x] **Symbol names** via DbgHelp `SymFromAddr` with local PDB search path; each module must be registered with an explicit `SymLoadModule64` first (DbgHelp does not auto-register live-process modules).
 - [x] **`print_current_trace()`**: `Traceback (most recent call last):` header (bold) + `#N  module!symbol (+0xoffset) @ 0xaddress` frames.

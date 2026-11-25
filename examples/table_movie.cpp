@@ -4,12 +4,12 @@
 #include <memory>
 #include <optional>
 #include <array>
-#include <panel/Align.h>
-#include <panel/Table.h>
+#include <panel/align.h>
+#include <panel/table.h>
 #include <string>
 #include <vector>
 #include <box.h>
-#include <Live.h>
+#include <live.h>
 #include "example_util.h"
 
 int main(int argc, char **argv) {

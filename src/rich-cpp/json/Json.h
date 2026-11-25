@@ -12,8 +12,8 @@
 // (Python raises JSONDecodeError; this library degrades gracefully).
 
 #include <rich_core.h>
-#include <Text.h>
-#include <Repr.h>
+#include <text.h>
+#include <repr.h>
 
 #include <cmath>
 #include <cstdint>

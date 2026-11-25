@@ -1,6 +1,6 @@
 #pragma once
 #include <rich_core.h>
-#include <SpinnerTable.h>
+#include <spinner_table.h>
 #include <string>
 #include <vector>
 #include <thread>
@@ -19,7 +19,7 @@
 namespace rich::status {
 
 // Python rich.spinner.Spinner: frames + interval from the 73-entry registry
-// (SpinnerTable.h, generated from rich._spinners.SPINNERS), speed factor,
+// (spinner_table.h, generated from rich._spinners.SPINNERS), speed factor,
 // frame_no_offset continuity, and time-based frame selection.
 //   render(time): first call fixes start_time (so the first frame is always
 //   frame 0); frame_no = ((t - t0) * speed) / (interval_ms / 1000) + offset;

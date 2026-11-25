@@ -24,8 +24,8 @@
 //     the C++ log renderer renders plain path:line.
 
 #include <rich_core.h>
-#include <Text.h>
-#include <Highlighter.h>
+#include <text.h>
+#include <highlighter.h>
 #include <algorithm>
 #include <cctype>
 #include <ctime>

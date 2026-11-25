@@ -5,12 +5,12 @@
 #include <cctype>
 #include <filesystem>
 #include <iostream>
-#include <panel/Tree.h>
+#include <panel/tree.h>
 #include <string>
 #include <vector>
-#include <Text.h>
-#include <panel/Panel.h>
-#include <Filesize.h>
+#include <text.h>
+#include <panel/panel.h>
+#include <filesize.h>
 
 namespace fs = std::filesystem;
 

@@ -12,8 +12,8 @@
 //   - unique_id defaults to "terminal-" + adler32 of the joined repr of the
 //     recorded segments (Python-parity hashing, deterministic per content).
 #include <rich_core.h>
-#include "Repr.h"
-#include "TerminalTheme.h"
+#include "repr.h"
+#include "terminal_theme.h"
 
 #include <cmath>
 #include <cstdint>
@@ -23,7 +23,7 @@
 namespace rich::svg {
 
 // ── SVG_EXPORT_THEME (rich/terminal_theme.py) ────────────────────────────────
-// Triplet is rich::ColorTriplet (Palette.h); the theme palettes are
+// Triplet is rich::ColorTriplet (palette.h); the theme palettes are
 // terminal_theme::kSvgExportTheme() (this file's defaults keep the values
 // inlined above for the default-theme fast path).
 using Triplet = ColorTriplet;
@@ -202,7 +202,7 @@ inline uint32_t adler32(const std::string &data) {
   return (b << 16) | a;
 }
 
-// Python repr() of strings: see Repr.h (rich::repr::py_repr_string).
+// Python repr() of strings: see repr.h (rich::repr::py_repr_string).
 using repr::py_repr_string;
 
 // Style repr — Python parity: Style(color=..., bgcolor=..., bold=True, ...)

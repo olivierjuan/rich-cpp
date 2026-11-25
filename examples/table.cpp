@@ -1,7 +1,7 @@
 // Counterpart of rich/examples/table.py
 #include <rich_core.h>
-#include <panel/Align.h>
-#include <panel/Table.h>
+#include <panel/align.h>
+#include <panel/table.h>
 
 int main() {
   rich::Console console;

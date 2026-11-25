@@ -4,10 +4,10 @@
 #include <rich_core.h>
 #include <ctime>
 #include <memory>
-#include <panel/Align.h>
-#include <panel/Layout.h>
-#include <Text.h>
-#include <Live.h>
+#include <panel/align.h>
+#include <panel/layout.h>
+#include <text.h>
+#include <live.h>
 #include "example_util.h"
 
 // Renders the time in the center of the screen (Python class Clock).

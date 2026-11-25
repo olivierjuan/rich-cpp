@@ -1,4 +1,4 @@
-"""Generate src/rich-cpp/core/EmojiTable.h from Python Rich's EMOJI dict.
+"""Generate src/rich-cpp/core/emoji_table.h from Python Rich's EMOJI dict.
 
 Regenerate after upgrading the vendored/installed `rich` (dev-time only; the
 C++ library itself stays zero-dependency):
@@ -16,7 +16,7 @@ from pathlib import Path
 
 from rich._emoji_codes import EMOJI
 
-OUT = Path(__file__).resolve().parents[1] / "src" / "rich-cpp" / "core" / "EmojiTable.h"
+OUT = Path(__file__).resolve().parents[1] / "src" / "rich-cpp" / "core" / "emoji_table.h"
 
 
 def maybe_clang_format(path: Path) -> None:
