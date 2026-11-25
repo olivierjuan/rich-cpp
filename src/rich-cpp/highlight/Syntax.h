@@ -26,7 +26,10 @@
 #include "Pygments.h"
 #include "SyntaxLexers.h"
 #include "SyntaxThemes.h"
+#include "SyntaxFileGuess.h"
 #include <Text.h>
+#include <fstream>
+#include <istream>
 
 #include <algorithm>
 #include <cctype>
@@ -736,4 +739,115 @@ inline rich::AnyRenderable syntax(std::string_view code, std::string_view lexer,
     return rich::AnyRenderable(std::move(s));
 }
 
-} // namespace rich::highlight
+// ── Python rich.syntax public surface ───────────────────────────────────────
+
+// Python rich.syntax.DEFAULT_THEME (Syntax's theme default).
+inline constexpr std::string_view DEFAULT_THEME = "monokai";
+
+// Python rich.syntax.NUMBERS_COLUMN_DEFAULT_PADDING (gutter between line
+// numbers and code).
+inline constexpr int NUMBERS_COLUMN_DEFAULT_PADDING = 2;
+
+// Python rich.syntax.SyntaxTheme — a theme view. C++: the generated
+// pygments theme tables (SyntaxThemes.h: name -> {token -> style} +
+// background) plus the two built-in ANSI themes.
+using SyntaxTheme = pg::PgTheme;
+
+// Python pygments.styles.get_style_by_name (re-exported by rich.syntax):
+// a named pygments theme; nullptr when unknown (Python callers then fall
+// back to "default" — see Syntax::render).
+inline const SyntaxTheme* get_style_by_name(std::string_view name) {
+    const std::string n{name};
+    return pg::pg_find_theme(n.c_str());
+}
+
+// Python rich.syntax.ANSI_LIGHT / ANSI_DARK: the built-in ANSI terminal
+// themes (token -> rich style word list; see SyntaxThemes.h).
+inline const pg::AnsiThemeEntry* ANSI_LIGHT(size_t* n_entries) {
+    return pg::pg_find_ansi_theme("ansi_light", *n_entries);
+}
+inline const pg::AnsiThemeEntry* ANSI_DARK(size_t* n_entries) {
+    return pg::pg_find_ansi_theme("ansi_dark", *n_entries);
+}
+
+namespace detail {
+// fnmatch with '*'/'?' (case-insensitive, like pygments _fn_matches).
+inline bool fnmatch_ci(std::string_view pat, std::string_view s) {
+    auto eq = [](char a, char b) {
+        return std::tolower(static_cast<unsigned char>(a)) ==
+               std::tolower(static_cast<unsigned char>(b));
+    };
+    size_t pi = 0, si = 0, star_pi = 0, star_si = 0;
+    bool has_star = false;
+    while (si < s.size()) {
+        if (pi < pat.size() && (pat[pi] == '?' || eq(pat[pi], s[si]))) {
+            ++pi;
+            ++si;
+        } else if (pi < pat.size() && pat[pi] == '*') {
+            has_star = true;
+            star_pi = pi;
+            star_si = si;
+            ++pi;
+        } else if (has_star) {
+            pi = star_pi + 1;
+            si = ++star_si;
+        } else {
+            return false;
+        }
+    }
+    while (pi < pat.size() && pat[pi] == '*') ++pi;
+    return pi == pat.size();
+}
+}  // namespace detail
+
+// Python pygments.lexers.guess_lexer_for_filename (re-exported by
+// rich.syntax): match the file basename against the generated lexer
+// filename patterns (SyntaxFileGuess.h). A single match wins; several
+// resolve by (primary pattern, pygments priority). nullopt when nothing
+// matches (Python raises ClassNotFound). Divergence: Python additionally
+// scores file CONTENT via lexer.analyse_text when several lexers match;
+// C++ resolves those by priority alone.
+inline std::optional<std::string> guess_lexer_for_filename(
+    std::string_view filename) {
+    std::string_view base = filename;
+    if (const auto p = base.find_last_of("/\\"); p != std::string_view::npos)
+        base = base.substr(p + 1);
+    std::optional<std::string> best;
+    int best_prio = 0;
+    bool best_primary = false;
+    for (const auto& e : pg::kfile_guess) {
+        if (!detail::fnmatch_ci(e.pattern, base)) continue;
+        const bool better =
+            !best.has_value() || (e.primary && !best_primary) ||
+            (e.primary == best_primary && e.priority > best_prio);
+        if (better) {
+            best = e.lexer;
+            best_prio = e.priority;
+            best_primary = e.primary;
+        }
+    }
+    return best;
+}
+
+// Python Syntax.from_path: construct a Syntax from a file; the lexer is
+// auto-detected from the filename when empty (guess_lexer_for_filename).
+// Throws std::runtime_error with Python's message ("no lexer for filename
+// 'x' found") when no lexer matches and none is given.
+inline rich::AnyRenderable syntax_from_path(std::string_view path,
+                                            std::string_view lexer = "",
+                                            SyntaxOptions opts = {}) {
+    const std::string name{path};
+    std::ifstream in(name, std::ios::binary);
+    if (!in) throw std::runtime_error("can't open file: " + name);
+    std::string code((std::istreambuf_iterator<char>(in)),
+                     std::istreambuf_iterator<char>());
+    if (lexer.empty()) {
+        auto guess = guess_lexer_for_filename(name);
+        if (!guess)
+            throw std::runtime_error("no lexer for filename '" + name + "' found");
+        lexer = *guess;
+    }
+    return syntax(code, lexer, opts);
+}
+
+}  // namespace rich::highlight

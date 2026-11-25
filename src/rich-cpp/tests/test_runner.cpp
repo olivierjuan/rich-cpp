@@ -20,6 +20,9 @@
 #include <Prompt.h>
 #include <Track.h>
 #include <Pretty.h>
+#include <Logging.h>
+#include <Inspect.h>
+#include <ThemeStack.h>
 #include <json/Json.h>
 #include <ProgressBar.h>
 #include <Progress.h>
@@ -640,6 +643,75 @@ int main(int argc, char* argv[]) {
         lc.log({std::string_view("[red]hello[/] world")}, lo());
         lc.log({std::string_view("again")}, lo());
         std::cout << l_oss.str();
+        return 0;
+    } else if (test_name == "logging_basic") {
+        // rich::logging::RichHandler mirror of oracle_gen.py's
+        // logging_basic: fixed record.created floats -> localtime_s gives
+        // the same local time Python's fromtimestamp uses; explicit
+        // time_format keeps strftime locale-independent.
+        rich::ConsoleOptions l_opts{.width = 60, .record = true,
+                                    .legacy_windows = false};
+        std::ostringstream l_oss;
+        rich::Console lc(l_oss, l_opts);
+        rich::logging::RichHandlerOptions ho;
+        ho.show_time = true;
+        ho.omit_repeated_times = false;
+        ho.show_level = true;
+        ho.show_path = true;
+        ho.markup = true;
+        ho.time_format = "[%H:%M:%S]";
+        rich::logging::RichHandler handler(lc, ho);
+        auto emit = [&](std::string_view levelname, std::string_view msg,
+                        double created, std::string_view path,
+                        int lineno) {
+            rich::logging::LogRecord rec;
+            rec.name = "test";
+            rec.levelname = std::string(levelname);
+            rec.msg = std::string(msg);
+            rec.created = created;
+            rec.pathname = std::string(path);
+            rec.lineno = lineno;
+            handler.emit(rec);
+        };
+        emit("INFO", "GET /api/users 200", 1784750013.0, "app.py", 10);
+        emit("DEBUG", "[bold]debug message[/bold]", 1784750014.0,
+             "src/main.py", 42);
+        emit("WARNING", "plain warning", 1784750015.0, "src/main.py", 43);
+        std::cout << lc.export_text();
+        return 0;
+    } else if (test_name == "inspect_basic") {
+        // rich::inspect::Inspect mirror of oracle_gen.py's inspect_basic:
+        // caller-supplied fields (C++ has no dir()/docstrings); doc +
+        // value panel + sorted rows (non-callables first: the error field
+        // sorts as non-callable, matching Python's value=None sort key)
+        // + callable row with signature + doc.
+        rich::ConsoleOptions i_opts{.width = 60, .record = true,
+                                    .legacy_windows = false};
+        std::ostringstream i_oss;
+        rich::Console ic(i_oss, i_opts);
+        rich::inspect::Inspect ins;
+        ins.title = "[b]Widget[/b]";
+        ins.signature = std::nullopt;  // instance is not callable
+        ins.doc = "A sample widget.";
+        ins.value_repr = "Widget()";
+        rich::inspect::Field boom;
+        boom.name = "boom";
+        boom.error = "ValueError('nope')";
+        rich::inspect::Field count;
+        count.name = "count";
+        count.value = "3";
+        rich::inspect::Field label;
+        label.name = "label";
+        label.value = "'hi'";
+        rich::inspect::Field method;
+        method.name = "method";
+        method.is_callable = true;
+        method.signature = "def method(a, b=2):";
+        method.doc = "The method.";
+        ins.fields = {boom, count, label, method};
+        ins.methods = true;
+        ic.print(rich::AnyRenderable(ins));
+        std::cout << ic.export_text();
         return 0;
     } else if (test_name == "theme_push") {
         rich::ConsoleOptions l_opts{.width = 60, .height = 25, .record = false,

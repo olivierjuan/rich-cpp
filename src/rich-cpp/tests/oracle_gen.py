@@ -450,6 +450,58 @@ def generate_python_oracle(test_name: str) -> str:
         c2.log("[red]hello[/] world")
         c2.log("again")
         return sink2.getvalue()
+    elif test_name == "logging_basic":
+        # rich.logging.RichHandler: record.created drives the time cell
+        # (fixed floats -> deterministic), level column (ljust 8, themed
+        # logging.level.<name>), path:line column, ReprHighlighter + the
+        # HTTP-verb keywords (logging.keyword), markup=True message.
+        # log_time_format set explicitly (locale-independent strftime).
+        import logging
+        from rich.logging import RichHandler
+        sink2 = io.StringIO()
+        c2 = Console(file=sink2, width=60, record=True, legacy_windows=False)
+        handler = RichHandler(console=c2, show_time=True,
+                              omit_repeated_times=False, show_level=True,
+                              show_path=True, markup=True,
+                              log_time_format="[%H:%M:%S]")
+        def emit(levelnum, msg, created, path, lineno):
+            rec = logging.LogRecord("test", levelnum, path, lineno,
+                                    msg, (), None)
+            rec.created = created
+            handler.emit(rec)
+        emit(logging.INFO, "GET /api/users 200", 1784750013.0, "app.py", 10)
+        emit(logging.DEBUG, "[bold]debug message[/bold]", 1784750014.0,
+             "src/main.py", 42)
+        emit(logging.WARNING, "plain warning", 1784750015.0,
+             "src/main.py", 43)
+        return sink2.getvalue()
+    elif test_name == "inspect_basic":
+        # rich.inspect: signature/doc omitted (instance, not callable),
+        # value panel (Pretty), sorted fields (non-callables first: the
+        # raising property sorts with value=None), error row, callable row
+        # with signature + doc (methods=True).
+        from rich import inspect as rich_inspect
+        class Widget:
+            """A sample widget."""
+
+            def __init__(self):
+                self.count = 3
+                self.label = "hi"
+
+            def __repr__(self):
+                return "Widget()"
+
+            @property
+            def boom(self):
+                raise ValueError("nope")
+
+            def method(self, a, b=2):
+                """The method."""
+                return a + b
+
+        w = Widget()
+        rich_inspect(w, console=c, title="[b]Widget[/b]", methods=True)
+        return c.export_text()
     elif test_name == "theme_push":
         # Theme system: default theme (log.time = dim cyan, rule.line =
         # bright green); push_theme (inherit) overlays names on the stack

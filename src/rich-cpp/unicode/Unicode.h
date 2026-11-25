@@ -129,6 +129,16 @@ inline size_t string_cell_len(std::string_view sv) {
 // Legacy name kept for compatibility; identical to string_cell_len.
 inline size_t string_width(std::string_view sv) { return string_cell_len(sv); }
 
+// Python rich.cells.cell_len / cached_cell_len (cached_cell_len is an
+// lru_cache wrapper of cell_len in Python; C++ computes directly — same
+// semantics). char_width: single-character cell size (Python
+// rich.cells.char_width).
+inline size_t cell_len(std::string_view sv) { return string_cell_len(sv); }
+inline size_t cached_cell_len(std::string_view sv) { return string_cell_len(sv); }
+inline int char_width(std::string_view utf8_char) {
+    return character_cell_size(utf8_char);
+}
+
 // Python rich.cells.chop_cells: split text so each chunk's cell width is
 // <= width (grapheme spans via the width table; zero-cell chars ride along).
 inline std::vector<std::string> chop_cells(std::string_view text, size_t width) {

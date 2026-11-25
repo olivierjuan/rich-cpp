@@ -425,6 +425,95 @@ public:
     const std::vector<Span>& spans() const { return spans_; }
     rich::Style base_style() const { return style_; }
 
+    // Python Text.markup property: console markup that re-renders this Text.
+    // Span open/close events are sorted by (offset, opening first); the
+    // base style opens at 0 and closes at the end; named spans emit their
+    // name, concrete styles their definition (Style.definition); falsy
+    // styles emit no tag; '['/'?' brackets in the content are escaped.
+    std::string markup() const {
+        auto escape = [](std::string_view sv) {
+            std::string r;
+            for (char c : sv) {
+                if (c == '[' || c == ']') r.push_back('\\');
+                r.push_back(c);
+            }
+            return r;
+        };
+        auto cp_substr = [&](size_t a, size_t b) {
+            std::string_view v{content_};
+            size_t i = 0, cp = 0;
+            while (cp < a && i < v.size()) {
+                unicode::decode_utf8(v, i);
+                ++cp;
+            }
+            const size_t start = i;
+            while (cp < b && i < v.size()) {
+                unicode::decode_utf8(v, i);
+                ++cp;
+            }
+            return std::string(v.substr(start, i - start));
+        };
+        const auto style_of = [](const Span& s) {
+            return s.is_name ? s.name : s.style.definition();
+        };
+        const std::string base =
+            style_.truthy() ? style_.definition() : std::string();
+        struct Ev {
+            size_t offset;
+            bool closing;
+            std::string style;
+        };
+        std::vector<Ev> evs;
+        evs.push_back({0, false, base});
+        for (const auto& s : spans_)
+            evs.push_back({s.start, false, style_of(s)});
+        for (const auto& s : spans_)
+            evs.push_back({s.end, true, style_of(s)});
+        evs.push_back({static_cast<size_t>(cp_count_of(content_)), true, base});
+        std::sort(evs.begin(), evs.end(), [](const Ev& a, const Ev& b) {
+            if (a.offset != b.offset) return a.offset < b.offset;
+            return !a.closing && b.closing;
+        });
+        std::string out;
+        size_t position = 0;
+        for (const auto& e : evs) {
+            if (e.offset > position) {
+                out += escape(cp_substr(position, e.offset));
+                position = e.offset;
+            }
+            if (!e.style.empty())
+                out += (e.closing ? std::string("[/") : "[") + e.style + "]";
+        }
+        return out;
+    }
+
+    // Python Text.__repr__: f"<text {plain!r} {spans!r} {style!r}>".
+    // Divergence: Python Text.style is a str-or-Style (default ""); C++
+    // stores a concrete Style, so the style is emitted as its definition
+    // string (quoted) — null style -> '' (matching Python's default).
+    std::string repr() const {
+        std::string s = "<text " + repr::py_repr_string(content_) + " ";
+        if (spans_.empty()) {
+            s += "[] ";
+        } else {
+            s += "[";
+            for (size_t i = 0; i < spans_.size(); ++i) {
+                if (i) s += ", ";
+                const auto& sp = spans_[i];
+                s += "Span(" + std::to_string(sp.start) + ", " +
+                     std::to_string(sp.end) + ", " +
+                     (sp.is_name ? repr::py_repr_string(sp.name)
+                                 : sp.style.repr()) +
+                     ")";
+            }
+            s += "] ";
+        }
+        s += style_.truthy() ? repr::py_repr_string(style_.definition())
+                             : std::string("''");
+        s += ">";
+        return s;
+    }
+
     // Python Text.stylize(style, start=0, end=None). Style may be a named
     // style string (resolved via console.get_style at render) or a Style.
     // Negative offsets count from the end (codepoint count); end omitted
@@ -954,6 +1043,11 @@ public:
     // matching is ASCII (Python: Unicode re.IGNORECASE).
     size_t highlight_words(std::initializer_list<std::string> words,
                            std::string_view style, bool case_sensitive = true) {
+        return highlight_words(std::vector<std::string>(words), style,
+                               case_sensitive);
+    }
+    size_t highlight_words(const std::vector<std::string>& words,
+                           std::string_view style, bool case_sensitive = true) {
         std::vector<std::vector<char32_t>> wlist;
         for (const auto& w : words) {
             std::vector<char32_t> cps;
@@ -1387,10 +1481,10 @@ public:
                 word_cells = 0;
             } else {
                 word_cells += w;
+                longest_word = std::max(longest_word, word_cells);
             }
         }
         longest_line = std::max(longest_line, line_cells);
-        longest_word = std::max(longest_word, word_cells);
         if (longest_word == 0) longest_word = longest_line;
         return {longest_word, longest_line};
     }

@@ -118,14 +118,23 @@ public:
         } else if (options_.expand) {
             total_w = max_w;
         } else {
-            auto inner_probe = inner_.render(con, opt);
-            total_w = text_segs_extent(inner_probe).first + 4; // borders + padding
+            // Python expand=False: child_width =
+            // console.measure(renderable, update_width(width - 2)).maximum —
+            // a MEASURE (rendering would let expand children stretch to the
+            // probe width). Padding is internal in the C++ Panel, so the
+            // available width for the content is max_w - border(2) - pad(2);
+            // the measurement is clamped to that width (Measurement.get).
+            rich::Options mopt = opt;
+            mopt.width = (max_w >= 4) ? (max_w - 4) : 0;
+            auto mm = inner_.measure(con, mopt);
+            const size_t ext = std::min(mm.second, mopt.width);
+            total_w = ext + 4;
         }
         // Python: with a title,
-        // child_width = min(max_width - 2, max(child_width, title.cell_len + 2))
-        // (title.cell_len includes the pad(1) spaces → +2 here); width = child_width + 2.
+        // child_width = min(max_width - 2, max(child_width, title_text.cell_len + 2))
+        // where title_text is pad(1)'d (cell_len = visible + 2); width = child_width + 2.
         if (!options_.title.empty())
-            total_w = std::min(max_w, std::max(total_w, title_vis_w + 4));
+            total_w = std::min(max_w, std::max(total_w, title_vis_w + 2 + 4));
 
         // Python: style = console.get_style(self.style);
         // border_style = style + console.get_style(self.border_style).
@@ -271,22 +280,27 @@ public:
         if (options_.width > 0) {
             w = options_.width;
         } else {
+            // Python __rich_measure__: measure_renderables(content, title,
+            // update_width(max_width - padding - 2)).maximum + padding + 2 —
+            // expand does NOT affect the measurement (only the render).
+            // The title Text is pad(1)'d by the _title property, so its
+            // measured width is the visible width + 2; each measured part is
+            // clamped to the probe width (Measurement.get).
             auto title_segs = rich::parse_markup(options_.title);
             size_t title_vis_w = 0;
             for (const auto& s : title_segs) title_vis_w += cell_width(s.text);
 
-            auto inner_segs = inner_.render(con, opt);
-            auto ext = text_segs_extent(inner_segs);
-
-            if (options_.expand) {
-                // width = min(measured, max_width - 4) + 4
-                w = (max_w >= 4) ? (std::min(ext.first, max_w - 4) + 4) : max_w;
-            } else {
-                w = ext.first + 4;
-            }
+            rich::Options mopt = opt;
+            mopt.width = (max_w >= 4) ? (max_w - 4) : 0;
+            const size_t ext =
+                std::min(inner_.measure(con, mopt).second, mopt.width);
+            w = ext + 4;
             if (!options_.title.empty())
-                w = std::min(max_w, std::max(w, title_vis_w + 4));
+                w = std::max(w, title_vis_w + 2 + 4);
         }
+        // Python Measurement.get clamps the measured width to options.max_width
+        // (with_maximum).
+        if (w > max_w) w = max_w;
         return {w, w};
     }
 

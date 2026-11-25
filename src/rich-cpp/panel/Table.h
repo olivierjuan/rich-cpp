@@ -265,9 +265,19 @@ public:
     }
 
     // Python add_row(*cells, style=None, end_section=False). Cells are markup
-    // strings; a short row pads missing cells with "".
+    // strings; a short row pads missing cells with "". A row longer than the
+    // defined columns auto-creates the extra columns (backfilling existing
+    // rows with empty cells), inheriting the table's highlight flag.
     Table& add_row(std::vector<std::string> cells, rich::Style row_style = {},
                    bool end_section = false) {
+        if (cells.size() > cols_.size()) {
+            const size_t old = cols_.size();
+            cols_.resize(cells.size());
+            for (size_t i = old; i < cols_.size(); ++i)
+                cols_[i].highlight = options_.highlight;
+            for (auto& r : rows_)
+                r.cells.resize(cells.size());
+        }
         rows_.push_back(Row{std::move(cells), row_style, end_section});
         return *this;
     }

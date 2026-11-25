@@ -2261,4 +2261,24 @@ inline AnyRenderable markdown(std::string_view doc, bool hyperlinks = true) {
     return AnyRenderable(MarkdownRenderable{std::string(doc), hyperlinks});
 }
 
+// Python rich.markdown element classes (re-exported names of the internal
+// El* element structs — the parser/render pipeline works on these
+// types directly).
+using MarkdownElement = El;
+using MarkdownContext = Ctx;
+using UnknownElement = ElUnknown;
+using BlockQuote = ElBlockQuote;
+using CodeBlock = ElCodeBlock;
+using HeadingFormat = ElHeading;
+using HorizontalRule = ElHRule;
+using ImageItem = ElImage;
+using ListElement = ElList;
+using ListItem = ElListItem;
+using TableElement = ElTable;
+using TableBodyElement = ElTableBody;
+using TableHeaderElement = ElTableHead;
+using TableRowElement = ElTableRow;
+using TableDataElement = ElTableData;
+using TextElement = ElParagraph;
+
 } // namespace rich::markdown

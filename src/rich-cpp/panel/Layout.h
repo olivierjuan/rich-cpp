@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -17,8 +18,9 @@ namespace rich::layout {
 // Semantics follow Python's Layout.__rich_console__:
 //   1. The layout fills the full console area (0, 0, width, height) where
 //      height = options.height if set, else console.height().
-//   2. split_row divides WIDTH across children via ratio_resolve;
-//      split_column divides HEIGHT.
+//   2. The layout's splitter divides its region across the children:
+//      RowSplitter ("row") divides WIDTH; ColumnSplitter ("column", the
+//      default) divides HEIGHT — both via ratio_resolve (Splitter.divide).
 //   3. Leaf layouts render their content into their region; rows are
 //      assembled and emitted one per line. Rows shorter than the console
 //      width stay short (Python does not pad them).
@@ -135,37 +137,128 @@ inline std::vector<size_t> ratio_resolve(size_t total, const std::vector<const L
     return sizes;
 }
 
+// Python rich.region.Region (NamedTuple x, y, width, height).
+struct Region {
+    size_t x, y, w, h;
+};
+
+class Layout; // fwd (Splitter::divide signatures)
+
+// Python rich.layout.LayoutError / NoSplitter.
+struct LayoutError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+struct NoSplitter : LayoutError {
+    using LayoutError::LayoutError;
+};
+
+// ⬌ U+2B0C / ⬍ U+2B0D (the icon glyphs without the theme style prefix).
+inline std::string tree_icon_glyph(std::string_view splitter_name) {
+    return splitter_name == "row" ? std::string("\xE2\xAC\x8C")
+                                  : std::string("\xE2\xAC\x8D");
+}
+
+// Python rich.layout.Splitter (ABC): name + tree icon + divide().
+// divide() returns the (child, region) pairs of the division.
+class Splitter {
+public:
+    virtual ~Splitter() = default;
+    virtual std::string name() const = 0;
+    // Python get_tree_icon: the icon markup carrying the theme style.
+    virtual std::string get_tree_icon() const = 0;
+    virtual std::vector<std::pair<const Layout*, Region>> divide(
+        const std::vector<const Layout*>& children,
+        const Region& region) const = 0;
+};
+
+// Python rich.layout.RowSplitter (name "row", icon "[layout.tree.row]⬌"):
+// divides WIDTH across children via ratio_resolve, x-offset accumulated.
+class RowSplitter : public Splitter {
+public:
+    std::string name() const override { return "row"; }
+    std::string get_tree_icon() const override {
+        return std::string("[layout.tree.row]") + tree_icon_glyph("row");
+    }
+    std::vector<std::pair<const Layout*, Region>> divide(
+        const std::vector<const Layout*>& children,
+        const Region& region) const override;
+};
+
+// Python rich.layout.ColumnSplitter (name "column", icon
+// "[layout.tree.column]⬍"): divides HEIGHT, y-offset accumulated.
+class ColumnSplitter : public Splitter {
+public:
+    std::string name() const override { return "column"; }
+    std::string get_tree_icon() const override {
+        return std::string("[layout.tree.column]") + tree_icon_glyph("column");
+    }
+    std::vector<std::pair<const Layout*, Region>> divide(
+        const std::vector<const Layout*>& children,
+        const Region& region) const override;
+};
+
 class Layout {
 public:
     Layout(LayoutOptions options = {})
-        : options_(std::move(options)) {}
+        : options_(std::move(options)),
+          splitter_(std::make_unique<ColumnSplitter>()) {}
 
     Layout(rich::AnyRenderable renderable, LayoutOptions options = {})
-        : content_(std::move(renderable)), options_(std::move(options)) {}
+        : content_(std::move(renderable)), options_(std::move(options)),
+          splitter_(std::make_unique<ColumnSplitter>()) {}
 
-    // Splitting (replaces children, like Python split/split_row/split_column)
-    Layout& split_row(std::vector<Layout> children) {
-        is_row_ = true;
+    // Python Layout has no custom copy (default shallow); C++ deep-copies
+    // the child tree and clones the splitter so trees stay independent.
+    static std::unique_ptr<Splitter> clone_splitter(const Splitter& s) {
+        if (s.name() == "row") return std::make_unique<RowSplitter>();
+        return std::make_unique<ColumnSplitter>();
+    }
+    Layout(const Layout& o)
+        : content_(o.content_), options_(o.options_), children_(o.children_),
+          splitter_(clone_splitter(*o.splitter_)) {}
+    Layout& operator=(const Layout& o) {
+        if (this != &o) {
+            content_ = o.content_;
+            options_ = o.options_;
+            children_ = o.children_;
+            splitter_ = clone_splitter(*o.splitter_);
+        }
+        return *this;
+    }
+
+    // Python Layout.split(*layouts, splitter="column"): replace the
+    // children; the splitter is a Splitter name ("row"/"column") — an
+    // unknown name raises NoSplitter ("No splitter called 'x'").
+    // Python Layout.splitters = {"row": RowSplitter, "column": ColumnSplitter}.
+    Layout& split(std::vector<Layout> children,
+                  std::string_view splitter = "column") {
+        if (splitter == "row")
+            splitter_ = std::make_unique<RowSplitter>();
+        else if (splitter == "column")
+            splitter_ = std::make_unique<ColumnSplitter>();
+        else
+            throw NoSplitter("No splitter called '" + std::string(splitter) +
+                             "'");
         children_ = std::move(children);
         return *this;
     }
+    // Splitting (replaces children, like Python split/split_row/split_column)
+    Layout& split_row(std::vector<Layout> children) {
+        return split(std::move(children), "row");
+    }
     Layout& split_column(std::vector<Layout> children) {
-        is_row_ = false;
-        children_ = std::move(children);
-        return *this;
+        return split(std::move(children), "column");
     }
     // Python split also accepts plain renderables (wrapped in Layout).
     Layout& split_row(std::vector<AnyRenderable> children) {
-        is_row_ = true;
-        children_.clear();
-        for (auto& c : children) children_.emplace_back(std::move(c));
-        return *this;
+        std::vector<Layout> ls;
+        for (auto& c : children) ls.emplace_back(std::move(c));
+        return split_row(std::move(ls));
     }
     Layout& split_column(std::vector<AnyRenderable> children) {
-        is_row_ = false;
-        children_.clear();
-        for (auto& c : children) children_.emplace_back(std::move(c));
-        return *this;
+        std::vector<Layout> ls;
+        for (auto& c : children) ls.emplace_back(std::move(c));
+        return split_column(std::move(ls));
     }
     // Python Layout.add_split: add sub-layouts to the EXISTING split
     // (does not change the splitter). Renderables are wrapped in Layout.
@@ -187,6 +280,11 @@ public:
     }
     // Python Layout.name property.
     const std::string& name() const { return options_.name; }
+    // The layout options (ratio/size/minimum/visibility) — used by the
+    // splitters' ratio_resolve.
+    const LayoutOptions& options() const { return options_; }
+    // The current splitter (row divides width, column divides height).
+    const Splitter& splitter() const { return *splitter_; }
 
     // Leaf content update (Python layout.update(renderable))
     void update(rich::AnyRenderable renderable) {
@@ -241,8 +339,7 @@ public:
             t.add_column(tb::ColumnOptions{});
             t.add_column(tb::ColumnOptions{});
             // ⬌ U+2B0C (row) / ⬍ U+2B0D (column) with the splitter's theme style.
-            std::string icon = l.is_row_ ? std::string("[layout.tree.row]\xe2\xac\x8c")
-                                         : std::string("[layout.tree.column]\xe2\xac\x8d");
+            std::string icon = l.splitter().get_tree_icon();
             std::string r = l.repr_string();
             if (!l.options_.visible)
                 r = "[dim]" + rich::markup_escape(r) + "[/]";
@@ -250,7 +347,7 @@ public:
             return rich::AnyRenderable(std::move(t));
         };
         auto guide = [](const Layout& l) {
-            return std::string("layout.tree.") + (l.is_row_ ? "row" : "column");
+            return std::string("layout.tree.") + l.splitter().name();
         };
         rich::tree::Tree root(
             summary(*this), rich::tree::Tree::Options{.guide_style = guide(*this)});
@@ -401,8 +498,6 @@ public:
     }
 
 private:
-    struct Region { size_t x, y, w, h; };
-
     // A node and its region, collected during post-order traversal.
     struct Entry {
         const Layout* node;
@@ -433,38 +528,60 @@ private:
             entries.push_back({&l, x, y, w, h});
             return;
         }
-        std::vector<Region> regions(vis.size());
-        if (l.is_row_) {
-            std::vector<const LayoutOptions*> opts;
-            opts.reserve(vis.size());
-            for (const auto* c : vis) opts.push_back(&c->options_);
-            auto widths = ratio_resolve(w, opts);
-            size_t offset = 0;
-            for (size_t i = 0; i < vis.size(); ++i) {
-                regions[i] = {x + offset, y, widths[i], h};
-                offset += widths[i];
-            }
-        } else {
-            std::vector<const LayoutOptions*> opts;
-            opts.reserve(vis.size());
-            for (const auto* c : vis) opts.push_back(&c->options_);
-            auto heights = ratio_resolve(h, opts);
-            size_t offset = 0;
-            for (size_t i = 0; i < vis.size(); ++i) {
-                regions[i] = {x, y + offset, w, heights[i]};
-                offset += heights[i];
-            }
-        }
-        for (size_t i = 0; i < vis.size(); ++i)
-            collect(*vis[i], regions[i].x, regions[i].y, regions[i].w, regions[i].h, entries);
+        // Python: the layout's splitter divides the region across the
+        // visible children (RowSplitter: width/x; ColumnSplitter: height/y).
+        auto divided = l.splitter().divide(vis, Region{x, y, w, h});
+        for (const auto& [child, r] : divided)
+            collect(*child, r.x, r.y, r.w, r.h, entries);
         entries.push_back({&l, x, y, w, h});
     }
 
     rich::AnyRenderable content_;
     LayoutOptions options_;
     std::vector<Layout> children_;
-    bool is_row_{false}; // true = split_row (divide width), false = split_column (divide height)
+    // Python Layout.splitter (default ColumnSplitter — "column").
+    std::unique_ptr<Splitter> splitter_;
 };
+
+// Python RowSplitter.divide: render_widths = ratio_resolve(width, children),
+// Region(x + offset, y, child_width, height), offset accumulated.
+inline std::vector<std::pair<const Layout*, Region>> RowSplitter::divide(
+    const std::vector<const Layout*>& children,
+    const Region& region) const {
+    std::vector<const LayoutOptions*> opts;
+    opts.reserve(children.size());
+    for (const auto* c : children) opts.push_back(&c->options());
+    auto widths = ratio_resolve(region.w, opts);
+    std::vector<std::pair<const Layout*, Region>> out;
+    out.reserve(children.size());
+    size_t offset = 0;
+    for (size_t i = 0; i < children.size(); ++i) {
+        out.push_back({children[i], Region{region.x + offset, region.y,
+                                           widths[i], region.h}});
+        offset += widths[i];
+    }
+    return out;
+}
+
+// Python ColumnSplitter.divide: render_heights = ratio_resolve(height,
+// children), Region(x, y + offset, width, child_height).
+inline std::vector<std::pair<const Layout*, Region>> ColumnSplitter::divide(
+    const std::vector<const Layout*>& children,
+    const Region& region) const {
+    std::vector<const LayoutOptions*> opts;
+    opts.reserve(children.size());
+    for (const auto* c : children) opts.push_back(&c->options());
+    auto heights = ratio_resolve(region.h, opts);
+    std::vector<std::pair<const Layout*, Region>> out;
+    out.reserve(children.size());
+    size_t offset = 0;
+    for (size_t i = 0; i < children.size(); ++i) {
+        out.push_back({children[i], Region{region.x, region.y + offset,
+                                           region.w, heights[i]}});
+        offset += heights[i];
+    }
+    return out;
+}
 
 inline std::vector<rich::Segment> render_item(const Layout& l, const rich::Console& c, const rich::Options& o) {
     return l.render(c, o);

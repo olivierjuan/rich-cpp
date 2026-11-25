@@ -45,6 +45,8 @@ TEST_CASES = [
     "style_sgr_256",
     "log_basic",
     "log_sgr",
+    "logging_basic",
+    "inspect_basic",
     "theme_push",
     "capture_basic",
     "screen_basic",

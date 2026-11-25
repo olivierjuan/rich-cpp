@@ -158,19 +158,56 @@ size_t detect_terminal_height() {
 
 } // namespace
 
-// Python rich.console.detect_legacy_windows / rich._windows.
-// get_windows_console_features: vt = GetConsoleMode succeeds AND the
-// ENABLE_VIRTUAL_TERMINAL_PROCESSING bit is set; legacy = WINDOWS and not vt.
-// A GetConsoleMode failure (piped/redirected stdout) is vt=False, i.e.
-// legacy — so a default Console on Windows with piped output substitutes
-// legacy-safe boxes exactly like Python.
-bool detail_detect_legacy_windows() noexcept {
+// Python rich._windows.get_windows_console_features:
+//   vt = GetConsoleMode succeeds AND the ENABLE_VIRTUAL_TERMINAL_PROCESSING
+//   bit is set (Python: `bool(success and console_mode & ENABLE_VTP)`);
+//   truecolor = vt AND Windows version > 10 or (10, build >= 15063)
+//   (Python: sys.getwindowsversion). A GetConsoleMode failure (piped stdout)
+//   is vt=False, like Python's LegacyWindowsError path.
+// The build number comes from ntdll RtlGetVersion (loaded dynamically —
+// always present on Vista+, returns the real build number, and sidesteps
+// the SDK's conditional GetVersionExW declaration).
+namespace {
+struct RtlVersionInfo {
+    unsigned long dwOSVersionInfoLength;
+    unsigned long dwMajorVersion;
+    unsigned long dwMinorVersion;
+    unsigned long dwBuildNumber;
+    unsigned long dwPlatformId;
+    wchar_t szCSDVersion[128];
+};
+using RtlGetVersionFn = int(WINAPI*)(RtlVersionInfo*);
+}  // namespace
+
+WindowsConsoleFeatures get_windows_console_features() noexcept {
+    WindowsConsoleFeatures f;
 #ifdef _WIN32
     HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
-    if (hOut == INVALID_HANDLE_VALUE) return false;
+    if (hOut == INVALID_HANDLE_VALUE) return f;
     DWORD mode = 0;
-    if (!GetConsoleMode(hOut, &mode)) return true;
-    return (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0;
+    if (!GetConsoleMode(hOut, &mode)) return f;
+    f.vt = (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
+    if (f.vt) {
+        const auto fn = reinterpret_cast<RtlGetVersionFn>(
+            GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
+        if (fn) {
+            RtlVersionInfo ver{};
+            ver.dwOSVersionInfoLength = sizeof ver;
+            if (fn(&ver) == 0)  // STATUS_SUCCESS
+                f.truecolor =
+                    ver.dwMajorVersion > 10 ||
+                    (ver.dwMajorVersion == 10 && ver.dwBuildNumber >= 15063);
+        }
+    }
+#endif
+    return f;
+}
+
+// Python rich.console.detect_legacy_windows / rich._windows.
+// legacy = WINDOWS and not get_windows_console_features().vt.
+bool detail_detect_legacy_windows() noexcept {
+#ifdef _WIN32
+    return !get_windows_console_features().vt;
 #else
     return false;
 #endif
@@ -996,19 +1033,23 @@ struct LogRow {
     std::vector<std::vector<Segment>> physical;  // physical message lines
     std::string time_str;
     bool omit_time{false};
+    std::string level_str;  // ljust(level_width); empty = column hidden
+    Style level_style;
     std::string path_str;  // includes ":line"
     Style time_style;
     Style path_style;
     size_t W{0};
     size_t N{0};
     size_t tcol{0};
+    size_t lcol{0};
     size_t pcol{0};
 };
 inline std::vector<Segment> render_item(const LogRow& row, const Console& con,
                                         const Options& /*opt*/) {
     (void)con;
     // Table.grid(padding=(0,1)) layout, one grid row per physical message
-    // line: [time cell][1][message cell (fold, padded to N)][1][path cell].
+    // line: [time cell][1][level cell][1][message cell (fold, padded to
+    // N)][1][path cell].
     // The time cell's trailing pad space is part of the (styled) time cell;
     // the message pad and the pre-path separator are unstyled.
     std::vector<Segment> flat;
@@ -1021,6 +1062,12 @@ inline std::vector<Segment> render_item(const LogRow& row, const Console& con,
                                                              : std::string(row.tcol, ' '),
                                 row.time_style});
                 flat.push_back({std::string(" "), row.time_style});
+            }
+            if (!row.level_str.empty()) {
+                flat.push_back({first_line ? row.level_str
+                                           : std::string(row.lcol, ' '),
+                                row.level_style});
+                flat.push_back({std::string(" "), row.level_style});
             }
             size_t cells = 0;
             for (const auto& s : folded[fi])
@@ -1081,15 +1128,26 @@ void Console::log(std::initializer_list<std::string_view> objects, LogOptions op
             localtime_r(&now, &tm_now);
 #endif
         }
-        char buf[16];
-        std::strftime(buf, sizeof buf, "%H:%M:%S", &tm_now);
-        time_str = std::string("[") + buf + "]";
+        char buf[64];
+        std::strftime(buf, sizeof buf, opts.time_format.c_str(), &tm_now);
+        time_str = std::string(buf);
     }
     const bool omit = opts.show_time && opts.omit_repeated_times &&
                       !time_str.empty() && last_log_time_ == time_str;
     if (opts.show_time) last_log_time_ = time_str;
 
     const size_t tcol = opts.show_time ? time_str.size() : 0;
+    std::string level_str;
+    Style level_style;
+    if (opts.show_level) {
+        level_str = opts.level;
+        while (level_str.size() < static_cast<size_t>(opts.level_width))
+            level_str.push_back(' ');
+        // Cell style (theme level_style) over column style log.level — the
+        // right operand wins conflicts (Python column+cell merge).
+        level_style = get_style("log.level") + get_style(opts.level_style);
+    }
+    const size_t lcol = opts.show_level ? level_str.size() : 0;
     std::string path_str;
     if (opts.show_path && !opts.path.empty()) {
         path_str = opts.path;
@@ -1098,6 +1156,7 @@ void Console::log(std::initializer_list<std::string_view> objects, LogOptions op
     const size_t pcol = path_str.size();
     size_t N = W;
     if (opts.show_time) N -= tcol + 1;  // time cell + its styled pad space
+    if (opts.show_level) N -= lcol + 1;  // level cell + its styled pad space
     if (!path_str.empty()) N -= pcol + 1;
     if (N > W) N = W;
 
@@ -1126,12 +1185,15 @@ void Console::log(std::initializer_list<std::string_view> objects, LogOptions op
     row.physical = physical;
     row.time_str = time_str;
     row.omit_time = omit;
+    row.level_str = level_str;
+    row.level_style = level_style;
     row.path_str = path_str;
     row.time_style = time_style;
     row.path_style = path_style;
     row.W = W;
     row.N = N;
     row.tcol = tcol;
+    row.lcol = lcol;
     row.pcol = pcol;
     auto renderables = std::vector<AnyRenderable>{AnyRenderable(row)};
     for (const auto& hook : render_hooks_)
@@ -1163,15 +1225,26 @@ void Console::log(const AnyRenderable& object, LogOptions opts) {
             localtime_r(&now, &tm_now);
 #endif
         }
-        char buf[16];
-        std::strftime(buf, sizeof buf, "%H:%M:%S", &tm_now);
-        time_str = std::string("[") + buf + "]";
+        char buf[64];
+        std::strftime(buf, sizeof buf, opts.time_format.c_str(), &tm_now);
+        time_str = std::string(buf);
     }
     const bool omit = opts.show_time && opts.omit_repeated_times &&
                       !time_str.empty() && last_log_time_ == time_str;
     if (opts.show_time) last_log_time_ = time_str;
 
     const size_t tcol = opts.show_time ? time_str.size() : 0;
+    std::string level_str;
+    Style level_style;
+    if (opts.show_level) {
+        level_str = opts.level;
+        while (level_str.size() < static_cast<size_t>(opts.level_width))
+            level_str.push_back(' ');
+        // Cell style (theme level_style) over column style log.level — the
+        // right operand wins conflicts (Python column+cell merge).
+        level_style = get_style("log.level") + get_style(opts.level_style);
+    }
+    const size_t lcol = opts.show_level ? level_str.size() : 0;
     std::string path_str;
     if (opts.show_path && !opts.path.empty()) {
         path_str = opts.path;
@@ -1180,6 +1253,7 @@ void Console::log(const AnyRenderable& object, LogOptions opts) {
     const size_t pcol = path_str.size();
     size_t N = W;
     if (opts.show_time) N -= tcol + 1;
+    if (opts.show_level) N -= lcol + 1;
     if (!path_str.empty()) N -= pcol + 1;
     if (N > W) N = W;
 
@@ -1200,12 +1274,15 @@ void Console::log(const AnyRenderable& object, LogOptions opts) {
     row.physical = physical;
     row.time_str = time_str;
     row.omit_time = omit;
+    row.level_str = level_str;
+    row.level_style = level_style;
     row.path_str = path_str;
     row.time_style = time_style;
     row.path_style = path_style;
     row.W = W;
     row.N = N;
     row.tcol = tcol;
+    row.lcol = lcol;
     row.pcol = pcol;
     auto renderables = std::vector<AnyRenderable>{AnyRenderable(row)};
     for (const auto& hook : render_hooks_)
@@ -2524,9 +2601,9 @@ namespace {
 //   - Open tags: unknown names resolve to an EMPTY style — the delimiters are
 //     consumed either way (Python Style.normalize is forgiving).
 //   - Close '[/name]' pops the matching open tag (searched from the top,
-//     aliases canonicalized); '[/]' pops the innermost. Python raises
-//     MarkupError on mismatch/empty stack; this port degrades leniently
-//     (pop one level), which only diverges on inputs Python rejects.
+//     aliases canonicalized; tags opened after it stay open — Python
+//     pop_style semantics); '[/]' pops the innermost. Python raises
+//     MarkupError on mismatch/empty stack; this port matches.
 
 bool is_tag_start(char c) {
     return (c >= 'a' && c <= 'z') || c == '#' || c == '/' || c == '@';
@@ -2745,7 +2822,9 @@ std::vector<Segment> parse_markup(std::string_view sv, std::string_view style,
         const std::string want = canon_tag_name(bare);
         for (int i = static_cast<int>(stack.size()) - 1; i >= 1; --i) {
             if (stack[i].name == want) {
-                stack.resize(static_cast<size_t>(i));
+                // Python pop_style: remove ONLY the matched tag; tags opened
+                // after it stay open (crossing closes are valid).
+                stack.erase(stack.begin() + i);
                 return;
             }
         }

@@ -124,6 +124,10 @@ struct Node {
     }
 };
 
+// Python rich.pretty: a line/node may be expanded when it holds a container
+// node with children (Node.expandable: `node is not None and node.children`).
+inline bool is_expandable(const Node& node) { return !node.children.empty(); }
+
 namespace detail {
 
 struct Line {
@@ -163,7 +167,7 @@ inline std::string render(const Node& root, size_t max_width, size_t indent_size
     size_t line_no = 0;
     while (line_no < lines.size()) {
         const Line& line = lines[line_no];
-        bool expandable = line.node && !line.node->children.empty();
+        bool expandable = line.node && is_expandable(*line.node);
         if (expandable &&
             (expand_all || !line.node->check_length(detail::line_start_length(line), max_width))) {
             std::vector<Line> repl;

@@ -249,6 +249,16 @@ inline std::pair<size_t, size_t> measure_item(const ProgressBar& p, const rich::
 namespace rich::progress {
 
 using TaskId = int;
+// Python rich.progress.TaskID (NewType over int).
+using TaskID = TaskId;
+
+// Python rich.progress.ProgressSample: a progress sample for a given time.
+// `completed` holds the amount advanced by that update (Python's field is
+// named `completed`; the appended value is the per-update delta).
+struct ProgressSample {
+    double timestamp{0.0};
+    double completed{0.0};
+};
 
 struct Task {
     TaskId id{0};
@@ -260,7 +270,7 @@ struct Task {
     std::optional<double> stop_time;
     std::optional<double> finished_time;
     std::optional<double> finished_speed;
-    std::deque<std::pair<double, double>> samples; // (timestamp, delta)
+    std::deque<ProgressSample> samples;
 
     bool started() const { return start_time.has_value(); }
     bool finished() const { return finished_time.has_value(); }
@@ -287,17 +297,16 @@ struct Task {
     std::optional<double> speed() const {
         if (!start_time.has_value() || samples.empty()) return std::nullopt;
         const double total_time =
-            samples.back().first - samples.front().first;
+            samples.back().timestamp - samples.front().timestamp;
         if (total_time == 0.0) return std::nullopt;
         double total_completed = 0.0;
         bool first = true;
-        for (auto& [ts, delta] : samples) {
-            (void)ts;
+        for (const auto& s : samples) {
             if (first) {
                 first = false;
                 continue;
             }
-            total_completed += delta;
+            total_completed += s.completed;
         }
         return total_completed / total_time;
     }
@@ -926,9 +935,10 @@ public:
 
         const double update_completed = t.completed - completed_start;
         const double old_sample_time = now - speed_estimate_period_;
-        while (!t.samples.empty() && t.samples.front().first < old_sample_time)
+        while (!t.samples.empty() && t.samples.front().timestamp < old_sample_time)
             t.samples.pop_front();
-        if (update_completed > 0.0) t.samples.push_back({now, update_completed});
+        if (update_completed > 0.0)
+            t.samples.push_back({now, update_completed});
         if (t.total.has_value() && t.completed >= *t.total &&
             !t.finished_time.has_value())
             t.finished_time = t.elapsed(now);
@@ -939,7 +949,7 @@ public:
         auto& t = tasks_[static_cast<size_t>(id)];
         t.completed += delta;
         const double old_sample_time = now - speed_estimate_period_;
-        while (!t.samples.empty() && t.samples.front().first < old_sample_time)
+        while (!t.samples.empty() && t.samples.front().timestamp < old_sample_time)
             t.samples.pop_front();
         while (t.samples.size() > 1000) t.samples.pop_front();
         t.samples.push_back({now, delta});

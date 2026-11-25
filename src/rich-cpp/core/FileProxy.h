@@ -110,4 +110,8 @@ public:
     int fileno() const { return -1; }
 };
 
+// Python rich._null_file.NULL_FILE: the module-level NullFile singleton
+// (re-exported by rich.console).
+inline NullFile NULL_FILE{};
+
 } // namespace rich

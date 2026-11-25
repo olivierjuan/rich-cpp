@@ -2,6 +2,7 @@
 #include "rich_export.h"
 #include "Errors.h"
 #include "Palette.h"
+#include "Repr.h"
 #include "TerminalTheme.h"
 #include <string_view>
 #include <string>
@@ -21,6 +22,7 @@
 #include <ctime>
 #include <cstdlib>
 #include <optional>
+#include <variant>
 
 namespace rich {
 
@@ -67,6 +69,65 @@ struct RICH_EXPORT Color {
     // 232-255 the 24-step gray ramp (8..238 step 10).
     static void charcoal_rgb(int index, int& r, int& g, int& b);
     constexpr bool operator==(const Color&) const = default;
+
+    // Python Color.name (15.0.0: the parse-input name, typically):
+    // STANDARD/WINDOWS -> the 16 palette names by SGR code,
+    // CHARCOAL -> "color(N)", RGB -> "rgb(r,g,b)", DEFAULT -> "default".
+    std::string name() const {
+        static const char* kNames[8] = {"black",   "red",       "green",
+                                        "yellow",  "blue",      "magenta",
+                                        "cyan",    "white"};
+        if (type == Type::Charcoal)
+            return "color(" + std::to_string(ansi) + ")";
+        if (type == Type::Rgb)
+            return "rgb(" + std::to_string(r) + "," + std::to_string(g) +
+                   "," + std::to_string(b) + ")";
+        if (type == Type::Default) return "default";
+        if (type == Type::Standard || type == Type::Windows) {
+            if (ansi >= 30 && ansi <= 37) return kNames[ansi - 30];
+            if (ansi >= 90 && ansi <= 97)
+                return std::string("bright_") + kNames[ansi - 90];
+        }
+        return "";
+    }
+
+    // Python ColorType name in repr: ColorType.STANDARD / EIGHT_BIT /
+    // TRUECOLOR / WINDOWS / DEFAULT.
+    std::string type_name() const {
+        switch (type) {
+        case Type::Standard: return "ColorType.STANDARD";
+        case Type::Charcoal: return "ColorType.EIGHT_BIT";
+        case Type::Rgb:      return "ColorType.TRUECOLOR";
+        case Type::Windows:  return "ColorType.WINDOWS";
+        case Type::Default:  return "ColorType.DEFAULT";
+        default:             return "ColorType.DEFAULT";
+        }
+    }
+
+    // Python Color.number: 0-15 palette index (STANDARD/WINDOWS), 0-255
+    // (EIGHT_BIT), None otherwise.
+    std::optional<int> number() const {
+        if (type == Type::Charcoal) return static_cast<int>(ansi);
+        if (type == Type::Standard || type == Type::Windows) {
+            if (ansi >= 30 && ansi <= 37) return static_cast<int>(ansi - 30);
+            if (ansi >= 90 && ansi <= 97) return static_cast<int>(ansi - 90);
+        }
+        return std::nullopt;
+    }
+
+    // Python repr(Color): Color('name', ColorType.X, number=N[,
+    // triplet=ColorTriplet(red=R, green=G, blue=B)]).
+    std::string repr() const {
+        std::string s =
+            "Color(" + repr::py_repr_string(name()) + ", " + type_name();
+        if (const auto n = number())
+            s += ", number=" + std::to_string(*n);
+        if (type == Type::Rgb)
+            s += ", triplet=ColorTriplet(red=" + std::to_string(r) +
+                 ", green=" + std::to_string(g) + ", blue=" + std::to_string(b) +
+                 ")";
+        return s + ")";
+    }
 };
 
 // Python rich.color.ColorSystem (IntEnum 1-4; 4 = the 16-color legacy
@@ -137,6 +198,91 @@ struct RICH_EXPORT Style {
     // it explicitly set; colors/bg/link take `right or left`; explicit bits
     // union. A null (kNoneStyle) operand is the identity.
     Style operator+(const Style& o) const;
+
+    // Python str(Style) (15.0.0): regenerate the style definition from the
+    // explicit attributes — attribute words in Python order (bold, dim,
+    // italic, underline, blink, blink2, reverse, conceal, strike,
+    // underline2, frame, encircle, overline — only explicitly set bits),
+    // then the color name, then "on <bgcolor>", then "link <link>";
+    // "none" when nothing is set. Used by Text.markup round-tripping.
+    std::string definition() const {
+        std::string out;
+        auto add = [&](bool flag, uint16_t bit, const char* on,
+                       const char* off) {
+            if (explicit_bits & bit) {
+                if (!out.empty()) out.push_back(' ');
+                out += flag ? on : off;
+            }
+        };
+        add(bold, 0x0001, "bold", "not bold");
+        add(dim, 0x0002, "dim", "not dim");
+        add(italic, 0x0004, "italic", "not italic");
+        add(underline, 0x0008, "underline", "not underline");
+        add(blink, 0x0040, "blink", "not blink");
+        add(blink2, 0x0080, "blink2", "not blink2");
+        add(reverse, 0x0010, "reverse", "not reverse");
+        add(conceal, 0x0100, "conceal", "not conceal");
+        add(strike, 0x0020, "strike", "not strike");
+        add(underline2, 0x0200, "underline2", "not underline2");
+        add(frame, 0x0400, "frame", "not frame");
+        add(encircle, 0x0800, "encircle", "not encircle");
+        add(overline, 0x1000, "overline", "not overline");
+        if (color.type != Color::Type::None) {
+            const std::string cn = color.name();
+            if (!cn.empty()) {
+                if (!out.empty()) out.push_back(' ');
+                out += cn;
+            }
+        }
+        if (bg_color.type != Color::Type::None) {
+            const std::string cn = bg_color.name();
+            if (!cn.empty()) {
+                if (!out.empty()) out.push_back(' ');
+                out += "on " + cn;
+            }
+        }
+        if (!link.empty()) {
+            if (!out.empty()) out.push_back(' ');
+            out += "link " + link;
+        }
+        return out.empty() ? "none" : out;
+    }
+
+    // Python repr(Style) (rich_repr auto_repr, not angular):
+    // Style(color=Color(...), bgcolor=Color(...), bold=True, ..., link='...')
+    // — color/bgcolor only when set; each boolean only when EXPLICITLY set
+    // (its explicit bit is on), printed True/False; link when set. Meta is
+    // omitted (C++ Style carries no meta). Order follows __rich_repr__.
+    std::string repr() const {
+        std::string s = "Style(";
+        bool first = true;
+        auto kv = [&s, &first](std::string_view k, std::string v) {
+            if (!first) s += ", ";
+            first = false;
+            s += k;
+            s += "=";
+            s += std::move(v);
+        };
+        if (color.type != Color::Type::None) kv("color", color.repr());
+        if (bg_color.type != Color::Type::None) kv("bgcolor", bg_color.repr());
+        auto bkv = [&](bool flag, uint16_t bit, const char* k) {
+            if (explicit_bits & bit) kv(k, flag ? "True" : "False");
+        };
+        bkv(bold, 0x0001, "bold");
+        bkv(dim, 0x0002, "dim");
+        bkv(italic, 0x0004, "italic");
+        bkv(underline, 0x0008, "underline");
+        bkv(blink, 0x0040, "blink");
+        bkv(blink2, 0x0080, "blink2");
+        bkv(reverse, 0x0010, "reverse");
+        bkv(conceal, 0x0100, "conceal");
+        bkv(strike, 0x0020, "strike");
+        bkv(underline2, 0x0200, "underline2");
+        bkv(frame, 0x0400, "frame");
+        bkv(encircle, 0x0800, "encircle");
+        if (!link.empty()) kv("link", repr::py_repr_string(link));
+        return s + ")";
+    }
 };
 
 struct RICH_EXPORT Segment {
@@ -147,6 +293,14 @@ struct RICH_EXPORT Segment {
     bool operator==(const Segment& o) const {
         return text == o.text && style == o.style;
     }
+
+    // Python repr(Segment): Segment('text') — the style arg is omitted for
+    // the null style (Python style=None); C++ Segments carry no control.
+    std::string repr() const {
+        std::string s = "Segment(" + repr::py_repr_string(text);
+        if (style.truthy()) s += ", " + style.repr();
+        return s + ")";
+    }
 };
 
 namespace detail {
@@ -155,6 +309,9 @@ namespace detail {
 // pieces carry and whose repr must appear in export_svg's unique_id hash.
 RICH_EXPORT const Style& kNoneStyle();
 } // namespace detail
+
+// Python rich.style.NULL_STYLE: the shared Style.null() singleton.
+inline const Style& NULL_STYLE() { return detail::kNoneStyle(); }
 
 // Port of rich.segment.Segment.split_and_crop_lines(segments, length,
 // pad=False, include_new_lines=True), flattened into one stream: every '\n'
@@ -282,6 +439,35 @@ private:
     std::shared_ptr<const Concept> self_;
 };
 
+// Python rich.console.NoChange / rich.protocol.NoChangeType: sentinel
+// instance returned by rich_cast for non-renderable objects.
+struct RICH_EXPORT NoChange {
+    constexpr bool operator==(const NoChange&) const noexcept { return true; }
+};
+inline const NoChange NO_CHANGE{};
+
+// Python rich.protocol.is_renderable (also rich.measure / rich.table):
+// an object may be rendered by Rich. C++'s static duck-check: the type
+// satisfies the Renderable concept (render_item/measure_item). The
+// type-erased AnyRenderable is renderable by construction (Console has a
+// dedicated print/measure path for it).
+template <class T>
+constexpr bool is_renderable(const T&) noexcept {
+    using D = std::decay_t<T>;
+    return std::is_same_v<D, AnyRenderable> || Renderable<D, Console, Options>;
+}
+
+// Python rich.protocol.rich_cast (also rich.console / rich.measure):
+// cast an object to a renderable; returns NO_CHANGE (never throws) when
+// the type is not renderable. Python's `__rich__` call-chain has no C++
+// analog — C++ renderables implement the Renderable concept directly.
+// Copying the wrapped value may throw, so no noexcept.
+template <class T>
+std::variant<AnyRenderable, NoChange> rich_cast(const T& t) {
+    if (!is_renderable(t)) return NO_CHANGE;
+    return AnyRenderable(t);
+}
+
 // Python Style._make_ansi_codes order: bold, dim, italic, underline, blink,
 // blink2, reverse, conceal, strike, underline2, frame, encircle, overline —
 // only attributes that are set AND explicitly set (Python
@@ -330,6 +516,17 @@ struct LogOptions {
     int line_no{0};    // appended as ":42"
     std::optional<std::tm> time;  // nullopt = current local time
     bool omit_repeated_times{true};  // same formatted time -> blanked column
+    // Python LogRender time_format: strftime format for the time cell
+    // (Console.log default "[%H:%M:%S]"; rich.logging.RichHandler uses
+    // "[%x %X]").
+    std::string time_format{"[%H:%M:%S]"};
+    // Python LogRender show_level / get_level_text: the level column,
+    // level name ljust(level_width) styled level_style (resolved via the
+    // theme) over the column style log.level.
+    bool show_level{false};
+    std::string level;        // e.g. "INFO"
+    std::string level_style;  // e.g. "logging.level.info" (theme name)
+    int level_width{8};
     // Python log(log_locals=True): render_scope(locals, title="[i]locals") is
     // appended after the message renderables in the message column. C++ has
     // no stack walk — the caller supplies the locals renderable (e.g.
@@ -452,6 +649,20 @@ inline std::optional<size_t> env_size(const char* name) noexcept {
 // The Console ctor resolves ConsoleOptions.legacy_windows (nullopt) through
 // this, like Python's `legacy_windows=None`.
 RICH_EXPORT bool detail_detect_legacy_windows() noexcept;
+
+// Python rich.console.detect_legacy_windows (public).
+inline bool detect_legacy_windows() noexcept { return detail_detect_legacy_windows(); }
+
+// Python rich._windows.WindowsConsoleFeatures (re-exported by rich.console).
+// vt = ENABLE_VIRTUAL_TERMINAL_PROCESSING on the stdout console (a
+// GetConsoleMode failure — piped/redirected stdout — is vt=false, like
+// Python's LegacyWindowsError path); truecolor = Windows 10 build >= 15063
+// (Python: sys.getwindowsversion). Non-Windows: both false.
+struct RICH_EXPORT WindowsConsoleFeatures {
+    bool vt{false};
+    bool truecolor{false};
+};
+RICH_EXPORT WindowsConsoleFeatures get_windows_console_features() noexcept;
 
 class RICH_EXPORT Console {
 public:
@@ -867,7 +1078,9 @@ inline std::vector<Segment> render_item(const Group& g, const Console& con, cons
 }
 inline std::pair<size_t, size_t> measure_item(const Group& g, const Console& con,
                                               const Options& opt) {
-    // Python: fit -> measure_renderables, else Measurement(max_width, max_width)
+    // Python: fit -> measure_renderables, else Measurement(max_width, max_width).
+    // measure_renderables = Measurement(max of the minimums, max of the
+    // maximums) — NOT reduce_min (that name is a historical misnomer).
     if (!g.fit)
         return {opt.width, opt.width};
     size_t min_w = 0, max_w = 0;
@@ -879,12 +1092,12 @@ inline std::pair<size_t, size_t> measure_item(const Group& g, const Console& con
             max_w = m.second;
             first = false;
         } else {
-            if (m.first < min_w) min_w = m.first;
-            if (m.second < max_w) max_w = m.second;
+            if (m.first > min_w) min_w = m.first;
+            if (m.second > max_w) max_w = m.second;
         }
     }
     if (first)
-        return {1, 1};  // Python measure_renderables on an empty iterable
+        return {0, 0};  // Python measure_renderables on an empty iterable
     return {min_w, max_w};
 }
 
@@ -1088,6 +1301,14 @@ struct StyledText {
 RICH_EXPORT std::vector<Segment> parse_markup(
     std::string_view sv, std::string_view style, bool emoji,
     std::string_view emoji_variant);
+// Python rich.console.render_markup (alias of rich.markup.render): parse a
+// markup string into styled segments.
+inline std::vector<Segment> render_markup(std::string_view sv,
+                                          std::string_view style = "",
+                                          bool emoji = true,
+                                          std::string_view emoji_variant = "") {
+    return parse_markup(sv, style, emoji, emoji_variant);
+}
 // Python rich.markup.escape: escape literal "[" so text survives markup
 // parsing ("a [b]" -> "a \\[b]"; a bare "]" never opens a tag).
 RICH_EXPORT std::string markup_escape(std::string_view sv);

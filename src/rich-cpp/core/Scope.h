@@ -50,14 +50,15 @@ inline std::vector<rich::Segment> render_item(const ScopeTable& t, const rich::C
 }
 inline std::pair<size_t, size_t> measure_item(const ScopeTable& t, const rich::Console&,
                                               const rich::Options&) {
-    size_t w = 0, n = 0;
+    // {min_width, max_width} convention — the pre-laid-out rows have a
+    // fixed width (longest line).
+    size_t w = 0;
     for (const auto& row : t.rows) {
         size_t rw = 0;
         for (const auto& seg : row) rw += unicode::string_cell_len(seg.text);
         w = std::max(w, rw);
-        ++n;
     }
-    return {w, n};
+    return {w, w};
 }
 
 inline std::string lower(std::string_view s) {
@@ -181,7 +182,7 @@ inline std::pair<size_t, size_t> measure_item(const ScopeRenderable& sc, const r
                                               const rich::Options& opt) {
     // Panel.fit measurement parity: the fitted panel's rendered extent.
     auto segs = render_item(sc, con, opt);
-    size_t w = 0, n = 0, line_w = 0;
+    size_t w = 0, line_w = 0;
     for (const auto& s : segs) {
         size_t start = 0;
         for (;;) {
@@ -190,17 +191,13 @@ inline std::pair<size_t, size_t> measure_item(const ScopeRenderable& sc, const r
             line_w += unicode::string_cell_len(s.text.substr(start, last ? s.text.size() - start : nl - start));
             if (!last) {
                 w = std::max(w, line_w);
-                ++n;
                 line_w = 0;
                 start = nl + 1;
             } else break;
         }
     }
-    if (line_w > 0) {
-        w = std::max(w, line_w);
-        ++n;
-    }
-    return {w, n};
+    if (line_w > 0) w = std::max(w, line_w);
+    return {w, w};
 }
 
 // Python rich.scope.render_scope: sort dunder keys first (then the rest),

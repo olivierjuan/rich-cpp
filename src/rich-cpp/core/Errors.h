@@ -52,10 +52,22 @@ struct RICH_EXPORT NoAltScreen : ConsoleError {
     using ConsoleError::ConsoleError;
 };
 
+// Python rich._win32_console.LegacyWindowsError (re-exported by
+// rich._windows): raised when the Windows console API fails on a
+// non-console stream (C++: GetConsoleMode failure paths).
+struct RICH_EXPORT LegacyWindowsError : ConsoleError {
+    using ConsoleError::ConsoleError;
+};
+
 // Python rich.color.ColorParseError (rich/color.py) — raised by Color.parse
 // and by any Style/Bar construction that parses a color name.
 struct RICH_EXPORT ColorParseError : std::runtime_error {
     using std::runtime_error::runtime_error;
+};
+
+// Python rich.theme.ThemeStackError: base exception for theme-stack errors.
+struct RICH_EXPORT ThemeStackError : ConsoleError {
+    using ConsoleError::ConsoleError;
 };
 
 } // namespace rich
