@@ -272,17 +272,20 @@ inline constexpr bool is_ascii(const Box& b) noexcept {
 
 // box.py Box.substitute(options, safe): map boxes that don't render with
 // raster fonts on legacy Windows onto equivalents (LEGACY_WINDOWS_SUBSTITUTIONS),
-// then to ASCII when the console is ascii-only and the box is not.
+// THEN (on the result) to ASCII when the console is ascii-only and the box is
+// not. Both passes always run, like Python.
 inline constexpr const Box* box_substitute(const Box& b, bool legacy_windows,
                                            bool ascii_only, bool safe = true) noexcept {
+    const Box* box = &b;
     if (legacy_windows && safe) {
-        if (b == ROUNDED) return &SQUARE;
-        if (b == MINIMAL_HEAVY_HEAD) return &MINIMAL;
-        if (b == SIMPLE_HEAVY) return &SIMPLE;
-        if (b == HEAVY || b == HEAVY_EDGE || b == HEAVY_HEAD) return &SQUARE;
+        if (*box == ROUNDED) box = &SQUARE;
+        else if (*box == MINIMAL_HEAVY_HEAD) box = &MINIMAL;
+        else if (*box == SIMPLE_HEAVY) box = &SIMPLE;
+        else if (*box == HEAVY || *box == HEAVY_EDGE || *box == HEAVY_HEAD)
+            box = &SQUARE;
     }
-    if (ascii_only && !is_ascii(b)) return &ASCII;
-    return &b;
+    if (ascii_only && !is_ascii(*box)) box = &ASCII;
+    return box;
 }
 
 } // namespace rich::box

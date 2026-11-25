@@ -299,7 +299,11 @@ struct ConsoleOptions {
     size_t width{80};
     size_t height{0}; // 0 = auto-detect (defaults to 25 rows)
     bool record{false};
-    bool legacy_windows{false};
+    // Python Console(legacy_windows: Optional[bool] = None): nullopt =
+    // auto-detect (rich.console.detect_legacy_windows — Windows only; a
+    // non-VT console, incl. a piped stdout, is "legacy"); explicit
+    // true/false always wins.
+    std::optional<bool> legacy_windows;
     // Python Console(ascii_only=...): force ASCII glyphs (box substitution,
     // progress bar "-" model).
     bool ascii_only{false};
@@ -442,17 +446,27 @@ inline std::optional<size_t> env_size(const char* name) noexcept {
 }
 } // namespace detail
 
+// Python rich.console.detect_legacy_windows: true when stdout is a Windows
+// console without VT processing (GetConsoleMode failure counts as legacy,
+// mirroring Python's vt=False on LegacyWindowsError); always false on POSIX.
+// The Console ctor resolves ConsoleOptions.legacy_windows (nullopt) through
+// this, like Python's `legacy_windows=None`.
+RICH_EXPORT bool detail_detect_legacy_windows() noexcept;
+
 class RICH_EXPORT Console {
 public:
     explicit Console(std::ostream& os = std::cout, ConsoleOptions options = {}) noexcept
-        : os_(os), options_(options), theme_stack_{default_styles()} {
+        : os_(os), options_(options), theme_stack_{default_styles()},
+          legacy_windows_(options_.legacy_windows
+                              ? *options_.legacy_windows
+                              : detail_detect_legacy_windows()) {
         // Python Console ctor: when width/height are not set (C++ 0 = auto),
         // the COLUMNS/LINES env vars are read; non-numeric values are
         // ignored (Python str.isdigit()). COLUMNS is decremented by one on
         // legacy Windows, mirroring Python's int(columns) - self.legacy_windows.
         if (options_.width == 0) {
             if (const std::optional<size_t> c = detail::env_size("COLUMNS"))
-                options_.width = *c - (options_.legacy_windows ? 1 : 0);
+                options_.width = *c - (legacy_windows_ ? 1 : 0);
         }
         if (options_.height == 0) {
             if (const std::optional<size_t> l = detail::env_size("LINES"))
@@ -601,7 +615,7 @@ public:
 
     size_t width() const noexcept { return options_.width; }
     size_t height() const noexcept { return options_.height; }
-    bool legacy_windows() const noexcept { return options_.legacy_windows; }
+    bool legacy_windows() const noexcept { return legacy_windows_; }
     bool ascii_only() const noexcept { return options_.ascii_only; }
     bool safe_box() const noexcept { return options_.safe_box; }
     // Python Console.is_terminal: force_terminal wins; otherwise true only
@@ -671,6 +685,7 @@ private:
     std::string end_capture();
     std::ostream& os_;
     ConsoleOptions options_;
+    bool legacy_windows_{false};  // resolved from options (nullopt -> detect)
     std::string record_buffer_;
     std::vector<Segment> record_segments_;
     std::string last_log_time_;  // omit_repeated_times state (per instance)

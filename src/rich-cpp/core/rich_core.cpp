@@ -158,6 +158,24 @@ size_t detect_terminal_height() {
 
 } // namespace
 
+// Python rich.console.detect_legacy_windows / rich._windows.
+// get_windows_console_features: vt = GetConsoleMode succeeds AND the
+// ENABLE_VIRTUAL_TERMINAL_PROCESSING bit is set; legacy = WINDOWS and not vt.
+// A GetConsoleMode failure (piped/redirected stdout) is vt=False, i.e.
+// legacy — so a default Console on Windows with piped output substitutes
+// legacy-safe boxes exactly like Python.
+bool detail_detect_legacy_windows() noexcept {
+#ifdef _WIN32
+    HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (hOut == INVALID_HANDLE_VALUE) return false;
+    DWORD mode = 0;
+    if (!GetConsoleMode(hOut, &mode)) return true;
+    return (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) == 0;
+#else
+    return false;
+#endif
+}
+
 // Python Color.downgrade parity (rich/color.py).
 namespace {
 // rich._palettes.STANDARD_PALETTE — the 16 "standard" RGB values used for
@@ -499,7 +517,7 @@ void Console::emit_segments(const std::vector<Segment>& segs) {
     for (const auto& s : segs) {
         const bool styled = cs.has_value() && has_style(s.style, *cs, strip_color);
         const bool linked =
-            cs.has_value() && !s.style.link.empty() && !options_.legacy_windows;
+            cs.has_value() && !s.style.link.empty() && !legacy_windows_;
         if (linked) out += link_osc_begin(s.style);
         if (styled) out += style_sgr(s.style, *cs, strip_color);
         out += s.text;
@@ -1349,10 +1367,13 @@ StatusContext Console::status(std::string description, const char* spinner,
 
 void Console::reconfigure(ConsoleOptions options) {
     options_ = options;
+    legacy_windows_ = options_.legacy_windows
+                          ? *options_.legacy_windows
+                          : detail_detect_legacy_windows();
     // Mirror the ctor's env fallback for an unset width/height.
     if (options_.width == 0) {
         if (const std::optional<size_t> c = detail::env_size("COLUMNS"))
-            options_.width = *c - (options_.legacy_windows ? 1 : 0);
+            options_.width = *c - (legacy_windows_ ? 1 : 0);
     }
     if (options_.height == 0) {
         if (const std::optional<size_t> l = detail::env_size("LINES"))
@@ -1404,7 +1425,7 @@ std::optional<ColorSystem> Console::active_color_system() const {
     (void)term;
     // Win10+ consoles report truecolor via VT features; older ones fall back
     // to 8-bit. We enable VT processing on init, so truecolor is the match.
-    return options_.legacy_windows ? ColorSystem::Standard : ColorSystem::Truecolor;
+    return legacy_windows_ ? ColorSystem::Standard : ColorSystem::Truecolor;
 #else
     const char* ct = std::getenv("COLORTERM");
     std::string color_term = ct ? ct : "";
