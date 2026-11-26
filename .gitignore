@@ -2,3 +2,4 @@ build/
 .venv/
 *.obj
 rich/
+CMakeUserPresets.json

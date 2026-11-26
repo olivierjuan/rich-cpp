@@ -4,6 +4,13 @@ project(rich LANGUAGES CXX VERSION 0.0.1)
 set(RICH_SRC ${CMAKE_CURRENT_SOURCE_DIR}/src/rich-cpp)
 include_directories(${RICH_SRC})
 
+# Build scope. Defaults keep in-tree `cmake -S . -B build` building
+# everything as before; packagers (e.g. conan) set these to OFF and build
+# the library only.
+option(RICH_BUILD_EXAMPLES "Build demo/example binaries" ON)
+option(RICH_BUILD_TESTS "Build the oracle validation test runner" ON)
+option(RICH_BUILD_IMGS "Build the image scene-capture binary" ON)
+
 # Core library
 add_library(rich_core SHARED src/rich-cpp/core/rich_core.cpp
                             src/rich-cpp/traceback/traceback.cpp)
@@ -12,15 +19,20 @@ target_include_directories(rich_core PUBLIC
     $<INSTALL_INTERFACE:include/rich>)
 target_compile_features(rich_core PUBLIC cxx_std_20)
 
-# Demo binaries
-add_executable(run_quick examples/quick.cpp)
-target_link_libraries(run_quick PRIVATE rich_core)
+if(RICH_BUILD_EXAMPLES)
+    # Demo binaries
+    add_executable(run_quick examples/quick.cpp)
+    target_link_libraries(run_quick PRIVATE rich_core)
+endif()
 
-# Oracle validation test runner
-add_executable(test_runner tests/test_runner.cpp)
-target_link_libraries(test_runner PRIVATE rich_core)
+if(RICH_BUILD_TESTS)
+    # Oracle validation test runner
+    add_executable(test_runner tests/test_runner.cpp)
+    target_link_libraries(test_runner PRIVATE rich_core)
+endif()
 
 # ── Python example counterparts (rich/examples/*.py) ──────────────────────────
+if(RICH_BUILD_EXAMPLES)
 set(rich_example_names
     attrs
     bars
@@ -62,11 +74,14 @@ foreach(ex ${rich_example_names})
     add_executable(ex_${ex} examples/${ex}.cpp)
     target_link_libraries(ex_${ex} PRIVATE rich_core)
 endforeach()
+endif()
 
-# imgs: scene capture for the PNG/GIF replicas of rich/imgs/*
-# (imgs/scenes.cpp + img_capture.h; rasterized by build/imggen/*.py)
-add_executable(rich_imgs imgs/scenes.cpp)
-target_link_libraries(rich_imgs PRIVATE rich_core)
+if(RICH_BUILD_IMGS)
+    # imgs: scene capture for the PNG/GIF replicas of rich/imgs/*
+    # (imgs/scenes.cpp + img_capture.h; rasterized by build/imggen/*.py)
+    add_executable(rich_imgs imgs/scenes.cpp)
+    target_link_libraries(rich_imgs PRIVATE rich_core)
+endif()
 
 # ── Install & export ──────────────────────────────────────────────────────────
 include(GNUInstallDirs)
