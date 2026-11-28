@@ -8,6 +8,7 @@
 #include <rich_core.h>
 #include <svg.h>
 #include <cstdint>
+#include <unicode/unicode.h>
 #include <string>
 #include <vector>
 
@@ -111,12 +112,30 @@ inline Frame capture(const rich::Console &console, size_t width,
         flags |= 4u;
       if (seg.style.strike)
         flags |= 8u;
+      size_t last_base = std::string::npos;
       for (size_t i = 0; i < seg.text.size();) {
         if (x >= width)
           break;
         const int step = utf8_step(seg.text, i);
-        f.cells[y * width + x] = {seg.text.substr(i, step), fgp, bgp, flags};
-        x += 1;
+        const std::string_view glyph =
+            std::string_view(seg.text).substr(i, step);
+        const int gc = rich::unicode::character_cell_size(glyph);
+        if (gc <= 0) {
+          // Zero-cell codepoint: a variation selector (U+FE0F emoji
+          // presentation) or combining mark modifies the PREVIOUS glyph, so
+          // append it to that cell's text - dropping it would turn
+          // '⬆️' into plain '⬆' and lose the color-emoji rendering. A
+          // stray one with no base is consumed (stays blank).
+          if (last_base != std::string::npos)
+            f.cells[y * width + last_base].utf8 += glyph;
+          i += static_cast<size_t>(step);
+          continue;
+        }
+        f.cells[y * width + x] = {std::string(glyph), fgp, bgp, flags};
+        last_base = x;
+        if (gc > 1 && x + 1 < width)
+          f.cells[y * width + x + 1] = {std::string(""), fgp, bgp, flags};
+        x += static_cast<size_t>(gc);
         i += static_cast<size_t>(step);
       }
     }

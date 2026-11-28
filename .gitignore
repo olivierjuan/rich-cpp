@@ -3,3 +3,4 @@ build/
 *.obj
 rich/
 CMakeUserPresets.json
+gen/

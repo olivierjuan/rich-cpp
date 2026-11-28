@@ -105,46 +105,15 @@ inline int character_cell_size(std::string_view utf8_char) {
   return get_character_cell_size(decode_utf8(utf8_char, i));
 }
 
-// Binary search in the sorted narrow-to-wide codepoint table.
-inline bool in_narrow_to_wide(char32_t cp) {
-  return std::binary_search(kNarrowToWide.begin(), kNarrowToWide.end(),
-                            static_cast<uint32_t>(cp));
-}
-
-// Python rich.cells.cell_len:
-//   - control chars (<0x20, 0x7F-0x9F) contribute 0 cells,
-//   - wide East-Asian codepoints contribute 2 (generated table),
-//   - U+200D (ZWJ) contributes 0 and leaves last-measured state untouched,
-//   - U+FE0F (VS16) contributes 0 but adds 1 cell when the last measured
-//     character is in narrow_to_wide, then clears that state.
+// Python rich.cells.cell_len (era 10.0.0): a plain sum of per-character
+// widths from the generated table. Zero-width characters (controls,
+// combining marks, U+200D ZWJ, U+FE0F VS16 - all 0 in the era table)
+// contribute nothing; there is no narrow-to-wide VS16 promotion.
 inline size_t string_cell_len(std::string_view sv) {
-  static constexpr char32_t kZWJ = 0x200D;
-  static constexpr char32_t kVS16 = 0xFE0F;
-
   size_t total = 0;
-  bool has_last_measured = false;
-  char32_t last_measured = 0;
-
   size_t i = 0;
-  while (i < sv.size()) {
-    char32_t ch = decode_utf8(sv, i);
-    if (ch == kZWJ)
-      continue;
-    if (ch == kVS16) {
-      if (has_last_measured) {
-        if (in_narrow_to_wide(last_measured))
-          ++total;
-        has_last_measured = false;
-      }
-      continue;
-    }
-    int w = get_character_cell_size(ch);
-    if (w != 0) {
-      last_measured = ch;
-      has_last_measured = true;
-      total += static_cast<size_t>(w);
-    }
-  }
+  while (i < sv.size())
+    total += static_cast<size_t>(get_character_cell_size(decode_utf8(sv, i)));
   return total;
 }
 
@@ -245,8 +214,6 @@ split_graphemes(std::string_view text) {
   spans.reserve(count);
   size_t total = 0;
   size_t index = 0;
-  bool has_last = false;
-  char32_t last_measured = 0;
   while (index < count) {
     const char32_t ch = cps[index];
     if (ch == kZWJ || ch == kVS16) {
@@ -260,24 +227,15 @@ split_graphemes(std::string_view text) {
         index += (index < count - 1) ? 2 : 1;
         spans.back().end = index;
       } else {
+        // U+FE0F: zero-width in the era table; it just attaches to the
+        // previous span (no narrow-to-wide promotion in era rich).
         ++index;
-        if (has_last) {
-          if (in_narrow_to_wide(last_measured)) {
-            has_last = false;
-            spans.back().cells += 1;
-            total += 1;
-          }
-          spans.back().end = index;
-        } else {
-          spans.back().end = index;
-        }
+        spans.back().end = index;
       }
       continue;
     }
     const int w = get_character_cell_size(ch);
     if (w != 0) {
-      last_measured = ch;
-      has_last = true;
       spans.push_back({index, index + 1, w});
       total += static_cast<size_t>(w);
       ++index;

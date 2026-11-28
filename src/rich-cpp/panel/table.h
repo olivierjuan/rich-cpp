@@ -119,6 +119,11 @@ struct TableOptions {
   int padding_left{1};
   bool collapse_padding{false};
   bool pad_edge{true};
+  // Era (9168dbdb) width semantics: __console__ subtracts columns+2 from
+  // max_width (width_budget) and overflow shrinks in ONE span step
+  // (ratio_divide over per-column maximum-minus-minimum spans). Needed to
+  // reproduce the era README screenshots (imgs/table*.png).
+  bool era_widths{false};
   std::optional<size_t> width;
   std::optional<size_t> min_width;
   bool highlight{false}; // accepted; no console highlighter ported
@@ -200,6 +205,29 @@ ratio_reduce(long long total, const std::vector<long long> &ratios,
     } else {
       out[i] = values[i];
     }
+  }
+  return out;
+}
+
+// Python rich._tools.ratio_divide (era 9168dbdb): sequential — each slot
+// takes round(ratio * remaining / total_ratio) (banker's rounding); the
+// running remaining makes the last slot absorb the rounding remainder.
+inline std::vector<long long>
+era_ratio_divide(long long total, const std::vector<long long> &ratios) {
+  const size_t n = ratios.size();
+  long long total_ratio = 0;
+  for (size_t i = 0; i < n; ++i)
+    total_ratio += ratios[i];
+  std::vector<long long> out(n);
+  long long remaining = total;
+  for (size_t i = 0; i < n; ++i) {
+    const long long d =
+        total_ratio > 0
+            ? bankers_round_div(ratios[i] * remaining, total_ratio)
+            : remaining;
+    out[i] = d;
+    remaining -= d;
+    total_ratio -= ratios[i];
   }
   return out;
 }
@@ -344,7 +372,8 @@ public:
     if (options_.width.has_value())
       max_width = *options_.width;
     const size_t extra = extra_width();
-    const size_t avail = (max_width > extra) ? max_width - extra : 0;
+    const size_t budget = width_budget();
+    const size_t avail = (max_width > budget) ? max_width - budget : 0;
     auto widths = calc_widths(con, avail);
     const size_t table_width =
         std::accumulate(widths.begin(), widths.end(), size_t{0}) + extra;
@@ -660,7 +689,8 @@ public:
     if (options_.width.has_value())
       max_width = *options_.width;
     const size_t extra = extra_width();
-    const size_t avail = (max_width > extra) ? max_width - extra : 0;
+    const size_t budget = width_budget();
+    const size_t avail = (max_width > budget) ? max_width - budget : 0;
     auto widths = calc_widths(con, avail);
     const size_t total =
         std::accumulate(widths.begin(), widths.end(), size_t{0});
@@ -692,6 +722,16 @@ private:
     size_t w = options_.show_edge ? 2 : 0;
     w += cols_.size() - 1;
     return w;
+  }
+
+  // Render budget subtracted from max_width before column measuring.
+  // Era (9168dbdb) __console__: a box subtracts len(columns) — one MORE
+  // than the n-1 dividers actually drawn — plus 2 edges when show_edge.
+  // 15.0.0 subtracts the real extra_width().
+  size_t width_budget() const {
+    if (options_.era_widths && options_.has_box)
+      return cols_.size() + (options_.show_edge ? 2 : 0);
+    return extra_width();
   }
 
   // Python _get_padding_width (keeps the collapse_padding quirk: left=0,
@@ -835,6 +875,43 @@ private:
   // the >max shrink + re-measure, and the min_width/expand padding).
   std::vector<size_t> calc_widths(const rich::Console &con,
                                   size_t max_width) const {
+    // Era 9168dbdb _calculate_column_widths: natural maximums (0 -> 1);
+    // on overflow ONE span shrink — widths -= ratio_divide(excess, spans)
+    // with span = maximum - minimum per column (all-zero spans -> 1s).
+    // No collapse, no re-measure, no last-resort; the era expand branch is
+    // unused by the era screenshot scenes.
+    if (options_.era_widths) {
+      const size_t n = cols_.size();
+      std::vector<std::pair<size_t, size_t>> ranges(n);
+      for (size_t i = 0; i < n; ++i)
+        ranges[i] = measure_col(con, max_width, i);
+      std::vector<long long> widths(n);
+      for (size_t i = 0; i < n; ++i)
+        widths[i] = ranges[i].second > 0
+                        ? static_cast<long long>(ranges[i].second)
+                        : 1;
+      long long table_width =
+          std::accumulate(widths.begin(), widths.end(), 0LL);
+      if (table_width > static_cast<long long>(max_width)) {
+        std::vector<long long> spans(n);
+        bool any_span = false;
+        for (size_t i = 0; i < n; ++i) {
+          spans[i] = static_cast<long long>(ranges[i].second) -
+                     static_cast<long long>(ranges[i].first);
+          any_span = any_span || spans[i] > 0;
+        }
+        if (!any_span)
+          std::fill(spans.begin(), spans.end(), 1);
+        const auto shrink = detail::era_ratio_divide(
+            table_width - static_cast<long long>(max_width), spans);
+        for (size_t i = 0; i < n; ++i)
+          widths[i] = std::max(widths[i] - shrink[i], 0LL);
+      }
+      std::vector<size_t> out(n);
+      for (size_t i = 0; i < n; ++i)
+        out[i] = static_cast<size_t>(widths[i]);
+      return out;
+    }
     const size_t n = cols_.size();
     std::vector<std::pair<size_t, size_t>> ranges(n);
     for (size_t i = 0; i < n; ++i)

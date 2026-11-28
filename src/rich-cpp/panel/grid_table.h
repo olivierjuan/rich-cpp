@@ -333,7 +333,9 @@ inline std::vector<rich::Segment> render_grid_table(
       rich::Options copt{.show_border = false,
                          .width = cell.inner,
                          .height = 0,
-                         .overflow = rich::Overflow::Ellipsis,
+                         // Era Text default (rich/defaults.py): fold. Python
+                         // never overrides overflow in the table cell path.
+                         .overflow = rich::Overflow::Fold,
                          .no_wrap =
                              (ci < g.no_wrap.size()) ? g.no_wrap[ci] : false};
       cell.lines = split_lines(rows[ri][ci]->render(con, copt));
