@@ -37,6 +37,7 @@
 #include <fcntl.h>
 #include <io.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 #include <cstdio>
@@ -70,7 +71,10 @@ public:
     std::optional<double> animation_time{};
   };
 
-  explicit ProgressBar(Options options = {}) : o_(std::move(options)) {}
+  // No '= {}' default argument: gcc/clang reject a default-initialized
+  // nested NSDMI struct in an in-class default argument (MSVC accepts).
+  explicit ProgressBar(Options options) : o_(std::move(options)) {}
+  explicit ProgressBar() : ProgressBar(Options{}) {}
 
   // Python __rich_measure__: (width, width) or (4, max_width).
   std::pair<size_t, size_t> measure(const rich::Console &,

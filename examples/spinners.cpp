@@ -50,7 +50,7 @@ std::vector<rich::Segment> render_item(const Spinners &s,
   }
   rich::decorator::Columns columns(
       items,
-      rich::decorator::Columns::Options{.column_first = true, .expand = true});
+      rich::decorator::Columns::Options{.expand = true, .column_first = true});
   return columns.render(con, opt);
 }
 

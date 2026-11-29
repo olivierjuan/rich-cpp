@@ -34,8 +34,12 @@ public:
     size_t max_columns{0}; // C++-only cap on column count (0 = auto)
   };
 
-  Columns(std::vector<rich::AnyRenderable> renderables, Options options = {})
+  Columns(std::vector<rich::AnyRenderable> renderables, Options options)
       : renderables_(std::move(renderables)), options_(std::move(options)) {}
+  // No '= {}' default argument: gcc/clang reject a default-initialized
+  // nested NSDMI struct in an in-class default argument (MSVC accepts).
+  Columns(std::vector<rich::AnyRenderable> renderables)
+      : Columns(std::move(renderables), Options{}) {}
 
   // Legacy constructor: spacing maps to symmetric horizontal padding.
   Columns(std::vector<rich::AnyRenderable> renderables, size_t spacing,

@@ -93,14 +93,14 @@ int main(int argc, char **argv) {
               rich_examples::LiveRef<Progress>{overall_progress}),
           2, 2)),
       rich::panel::PanelOptions{.title = "Overall Progress",
-                                .border_style = "green",
-                                .expand = false}));
+                                .expand = false,
+                                .border_style = "green"}));
   auto jobs_panel = rich::AnyRenderable(rich::panel::Panel(
       rich::AnyRenderable(rich::decorator::Padding(
           rich::AnyRenderable(rich_examples::LiveRef<Progress>{job_progress}),
           2, 1)),
       rich::panel::PanelOptions{
-          .title = "[b]Jobs", .border_style = "red", .expand = false}));
+          .title = "[b]Jobs", .expand = false, .border_style = "red"}));
 
   ProgressGrid grid{
       std::vector<rich::AnyRenderable>{overall_panel, jobs_panel}};

@@ -660,13 +660,20 @@ ColumnSplitter::divide(const std::vector<const Layout *> &children,
   return out;
 }
 
-inline std::vector<rich::Segment>
-render_item(const Layout &l, const rich::Console &c, const rich::Options &o) {
+} // namespace rich::layout
+
+// Renderable ADL customization points for Layout. Defined in namespace rich
+// (matching the pre-declarations in rich_core.h, which must precede the
+// Renderable concept for the definition-time lookup; see the note there)
+// rather than in namespace rich::layout, where clang loses them to ADL when
+// the concept is checked in a constraint context.
+namespace rich {
+inline std::vector<Segment>
+render_item(const layout::Layout &l, const Console &c, const Options &o) {
   return l.render(c, o);
 }
 inline std::pair<size_t, size_t>
-measure_item(const Layout &l, const rich::Console &c, const rich::Options &o) {
+measure_item(const layout::Layout &l, const Console &c, const Options &o) {
   return l.measure(c, o);
 }
-
-} // namespace rich::layout
+} // namespace rich

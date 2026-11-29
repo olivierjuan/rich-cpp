@@ -135,7 +135,7 @@ static rich::table::Table make_sponsor_grid() {
   opt.pad_edge = false;
   rich::table::Table t(opt);
   t.add_column(rich::table::ColumnOptions{
-      .style = "green", .justify = rich::table::Justify::Right});
+      .justify = rich::table::Justify::Right, .style = "green"});
   t.add_column(rich::table::ColumnOptions{.no_wrap = true});
   t.add_row({"Twitter", "[u blue link=https://twitter.com/textualize]"
                         "https://twitter.com/textualize"});
@@ -156,8 +156,8 @@ static rich::AnyRenderable make_sponsor_message() {
       group, rich::align::Justify::Center, "", rich::align::VAlign::Middle));
   return rich::AnyRenderable(rich::panel::Panel(
       rich::AnyRenderable(rich::decorator::Padding(std::move(aligned), 2, 1)),
-      rich::panel::PanelOptions{.box = rich::box::ROUNDED,
-                                .title = "[b red]Thanks for trying out Rich!",
+      rich::panel::PanelOptions{.title = "[b red]Thanks for trying out Rich!",
+                                .box = rich::box::ROUNDED,
                                 .border_style = "bright_blue"}));
 }
 

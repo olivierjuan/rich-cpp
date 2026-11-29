@@ -395,6 +395,24 @@ measure_item(const SegmentLines &, const Console &, const Options &) {
   return {0, 0};
 }
 
+// ADL customization-point pre-declaration (defined in panel/layout.h).
+// Declared in namespace rich, before the concept below, so it is a
+// definition-time candidate for the unqualified render_item/measure_item
+// lookup in the requires-expression. Clang fails to find the definition in
+// namespace rich::layout via ADL at the point of instantiation when the
+// concept is checked in a constraint context (e.g. the AnyRenderable ctor)
+// in TUs that also instantiate std::vector<Layout> member operations;
+// gcc/MSVC do not exhibit this, and the pre-declaration is harmless for
+// them. The definition lives in namespace rich (not rich::layout) so it
+// matches this declaration and stays the single ADL candidate.
+namespace layout {
+class Layout;
+} // namespace layout
+inline std::vector<Segment>
+render_item(const layout::Layout &, const Console &, const Options &);
+inline std::pair<size_t, size_t>
+measure_item(const layout::Layout &, const Console &, const Options &);
+
 template <class T, class C, class Opt>
 concept Renderable = requires(const T &t, const C &c, const Opt &o) {
   { render_item(t, c, o) } -> std::same_as<std::vector<Segment>>;

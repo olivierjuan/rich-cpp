@@ -22,6 +22,7 @@
 // col_width + 1 + code_width (the console width when code_width=None).
 // Continuation lines of a wrapped line carry the blank gutter.
 
+#include <cstring>
 #include <rich_core.h>
 #include "pygments.h"
 #include "syntax_lexers.h"

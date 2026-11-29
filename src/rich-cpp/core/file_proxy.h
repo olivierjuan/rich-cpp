@@ -81,7 +81,7 @@ public:
 #ifdef _WIN32
     return _isatty(fd_) != 0;
 #else
-    return isatty(fd_) != 0;
+    return ::isatty(fd_) != 0;
 #endif
   }
 

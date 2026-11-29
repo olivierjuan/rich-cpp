@@ -57,9 +57,13 @@ inline void set_env(const char *k, const char *v) { _putenv_s(k, v); }
 // ignored by every consumer here (env_size / str.isdigit), so "unset"
 // means set-to-empty. EnvGuard restores the original values after each case.
 inline void unset_env(const char *k) { _putenv_s(k, ""); }
+// The CRT caches the timezone; force it to re-read TZ after we change it.
+inline void refresh_tz() { _tzset(); }
 #else
 inline void set_env(const char *k, const char *v) { setenv(k, v, 1); }
 inline void unset_env(const char *k) { unsetenv(k); }
+// The CRT caches the timezone; force it to re-read TZ after we change it.
+inline void refresh_tz() { tzset(); }
 #endif
 } // namespace
 
@@ -72,15 +76,27 @@ namespace rich_oracle {
 // RAII guards: the oracle cases used to run in separate processes, so they
 // could freely mutate std::cout, std::cin and the environment. In-process
 // under Catch2 each case gets them restored.
+//
+// Environment baseline: the goldens were recorded with TERM=dumb (no SGR /
+// control bytes), NO_COLOR set (colors stripped where not explicit) and a
+// UTC+2 clock; the times are pinned to TZ=UTC and the goldens' timestamps
+// reflect UTC. CI runners (TERM/NO_COLOR unset, TZ=UTC) and dev machines
+// (TERM=dumb, NO_COLOR set, arbitrary TZ) must therefore converge here.
 class EnvGuard {
  public:
   EnvGuard() {
-    for (const char *k : {"TERM", "COLUMNS", "LINES", "NO_COLOR"})
+    for (const char *k : {"TERM", "COLUMNS", "LINES", "NO_COLOR", "TZ"})
       if (const char *v = std::getenv(k)) saved_.emplace_back(k, v);
+    set_env("TERM", "dumb");
+    set_env("NO_COLOR", "1");
+    set_env("TZ", "UTC");
+    refresh_tz();
   }
   ~EnvGuard() {
-    for (const char *k : {"TERM", "COLUMNS", "LINES", "NO_COLOR"}) unset_env(k);
+    for (const char *k : {"TERM", "COLUMNS", "LINES", "NO_COLOR", "TZ"})
+      unset_env(k);
     for (const auto &[k, v] : saved_) set_env(k.c_str(), v.c_str());
+    refresh_tz();
   }
 
  private:
@@ -743,9 +759,9 @@ int run_case(const std::string &test_name) {
     return 0;
   } else if (test_name == "logging_basic") {
     // rich::logging::RichHandler mirror of oracle_gen.py's
-    // logging_basic: fixed record.created floats -> localtime_s gives
-    // the same local time Python's fromtimestamp uses; explicit
-    // time_format keeps strftime locale-independent.
+    // logging_basic: fixed record.created floats -> localtime_s with
+    // EnvGuard's TZ=UTC gives the same UTC time Python's fromtimestamp
+    // uses; explicit time_format keeps strftime locale-independent.
     rich::ConsoleOptions l_opts{
         .width = 60, .record = true, .legacy_windows = false};
     std::ostringstream l_oss;

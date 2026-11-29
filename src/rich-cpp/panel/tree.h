@@ -29,13 +29,17 @@ public:
     bool hide_root{false};
   };
 
-  explicit Tree(std::string label, Options opts = {})
+  explicit Tree(std::string label, Options opts)
       : label_(rich::StyledText{std::move(label)}), opts_(std::move(opts)) {
     if (!opts_.style)
       opts_.style = std::string("tree");
     if (!opts_.guide_style)
       opts_.guide_style = std::string("tree.line");
   }
+  // No '= {}' default argument: gcc/clang reject a default-initialized
+  // nested NSDMI struct in an in-class default argument (MSVC accepts).
+  explicit Tree(std::string label)
+      : Tree(std::move(label), Options{}) {}
   // Python Tree(label: RenderableType) — any renderable label
   // (e.g. Layout.tree()'s summary grid tables).
   Tree(rich::AnyRenderable label, Options opts)
@@ -47,7 +51,9 @@ public:
   }
 
   // Python add(): style/guide_style inherit from the parent unless given.
-  Tree &add(std::string label, Options opts = {}) {
+  // No '= {}' default argument: gcc/clang reject a default-initialized
+  // nested NSDMI struct in an in-class default argument (MSVC accepts).
+  Tree &add(std::string label, Options opts) {
     if (!opts.style)
       opts.style = opts_.style;
     if (!opts.guide_style)
@@ -56,7 +62,8 @@ public:
     children_.push_back(std::move(node));
     return *children_.back();
   }
-  Tree &add(rich::AnyRenderable label, Options opts = {}) {
+  Tree &add(std::string label) { return add(std::move(label), Options{}); }
+  Tree &add(rich::AnyRenderable label, Options opts) {
     if (!opts.style)
       opts.style = opts_.style;
     if (!opts.guide_style)
@@ -64,6 +71,9 @@ public:
     auto node = std::make_shared<Tree>(std::move(label), std::move(opts));
     children_.push_back(std::move(node));
     return *children_.back();
+  }
+  Tree &add(rich::AnyRenderable label) {
+    return add(std::move(label), Options{});
   }
 
   Tree &add_child(Tree child) {
