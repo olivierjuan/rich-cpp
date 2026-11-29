@@ -1,5 +1,5 @@
 from conan import ConanFile
-from conan.tools.cmake import CMake, CMakeToolchain, cmake_layout
+from conan.tools.cmake import CMake, CMakeDeps, CMakeToolchain, cmake_layout
 
 
 class RichCppConan(ConanFile):
@@ -15,6 +15,8 @@ class RichCppConan(ConanFile):
     topics = ("terminal", "cli", "text", "tui", "rich")
     package_type = "shared-library"
     settings = "os", "arch", "compiler", "build_type"
+    options = {"tests": [True, False]}
+    default_options = {"tests": False}
     # Build inputs only — the rest of the repo (examples, tests, docs,
     # .venv) is not part of the package.
     exports_sources = (
@@ -26,13 +28,20 @@ class RichCppConan(ConanFile):
     def layout(self):
         cmake_layout(self)
 
+    def requirements(self):
+        # Test-only dependency: the library itself stays dependency-free.
+        if self.options.tests:
+            self.test_requires("catch2/3.8.1")
+
     def generate(self):
         tc = CMakeToolchain(self)
-        # Package builds ship the library only.
+        # Package builds ship the library only; -o "&:tests=True" opts in.
         tc.variables["RICH_BUILD_EXAMPLES"] = False
-        tc.variables["RICH_BUILD_TESTS"] = False
+        tc.variables["RICH_BUILD_TESTS"] = self.options.tests
         tc.variables["RICH_BUILD_IMGS"] = False
         tc.generate()
+        # Catch2's config files (tests only) come from CMakeDeps.
+        CMakeDeps(self).generate()
 
     def build(self):
         cmake = CMake(self)

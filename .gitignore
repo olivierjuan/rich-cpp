@@ -5,3 +5,5 @@ rich/
 CMakeUserPresets.json
 gen/
 site/
+__pycache__/
+richcpp_console_extras.txt

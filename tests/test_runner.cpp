@@ -32,7 +32,6 @@
 #include <markdown/markdown.h>
 #include <rich_print.h>
 #include <svg.h>
-#include <cassert>
 #include <iostream>
 #include <sstream>
 #include <fstream>
@@ -41,6 +40,9 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <istream>
+#include <memory>
+#include <utility>
 #ifdef _WIN32
 #include <io.h>
 #include <fcntl.h>
@@ -53,7 +55,7 @@ namespace {
 inline void set_env(const char *k, const char *v) { _putenv_s(k, v); }
 // _putenv_s(k, nullptr) fastfails in MSVC CRT 14.52; an empty value is
 // ignored by every consumer here (env_size / str.isdigit), so "unset"
-// means set-to-empty. The process exits at the end of the oracle case.
+// means set-to-empty. EnvGuard restores the original values after each case.
 inline void unset_env(const char *k) { _putenv_s(k, ""); }
 #else
 inline void set_env(const char *k, const char *v) { setenv(k, v, 1); }
@@ -61,16 +63,59 @@ inline void unset_env(const char *k) { unsetenv(k); }
 #endif
 } // namespace
 
-int main(int argc, char *argv[]) {
-#ifdef _WIN32
-  _setmode(_fileno(stdout), _O_BINARY);
-#endif
+#include <catch2/catch_test_macros.hpp>
 
-  if (argc < 2) {
-    std::cerr << "Usage: test_runner <test_name>\n";
-    return 1;
+#include "oracle_expected.h"
+
+namespace rich_oracle {
+
+// RAII guards: the oracle cases used to run in separate processes, so they
+// could freely mutate std::cout, std::cin and the environment. In-process
+// under Catch2 each case gets them restored.
+class EnvGuard {
+ public:
+  EnvGuard() {
+    for (const char *k : {"TERM", "COLUMNS", "LINES", "NO_COLOR"})
+      if (const char *v = std::getenv(k)) saved_.emplace_back(k, v);
   }
-  std::string test_name = argv[1];
+  ~EnvGuard() {
+    for (const char *k : {"TERM", "COLUMNS", "LINES", "NO_COLOR"}) unset_env(k);
+    for (const auto &[k, v] : saved_) set_env(k.c_str(), v.c_str());
+  }
+
+ private:
+  std::vector<std::pair<std::string, std::string>> saved_;
+};
+
+class StdinGuard {
+ public:
+  explicit StdinGuard(const char *script) {
+    if (script && *script) {
+      buf_ = std::make_shared<std::istringstream>(script);
+      old_ = std::cin.rdbuf(buf_->rdbuf());
+    }
+  }
+  ~StdinGuard() {
+    if (old_) std::cin.rdbuf(old_);
+  }
+
+ private:
+  std::shared_ptr<std::istringstream> buf_;
+  std::streambuf *old_ = nullptr;
+};
+
+class StdoutCapture {
+ public:
+  StdoutCapture() : old_(std::cout.rdbuf(buf_.rdbuf())) {}
+  ~StdoutCapture() { std::cout.rdbuf(old_); }
+  std::string str() const { return buf_.str(); }
+
+ private:
+  std::ostringstream buf_;
+  std::streambuf *old_;
+};
+
+int run_case(const std::string &test_name) {
 
   rich::ConsoleOptions opts{
       .width = 60, .record = true, .legacy_windows = false};
@@ -2169,7 +2214,7 @@ int main(int argc, char *argv[]) {
       auto buf = std::shared_ptr<std::streambuf>(ss, ss->rdbuf());
       auto reader = prog.wrap_file(buf, static_cast<double>(d5.size()));
       auto chunk = reader.read();
-      assert(chunk == d5);
+      CHECK(chunk == d5);
       p_console.print(rich::AnyRenderable(prog));
     }
     // (b) method open (rb): total from the file size, partial read + seek.
@@ -2182,7 +2227,7 @@ int main(int argc, char *argv[]) {
       }
       auto r2 = prog.open(tmp.string(), "rb");
       auto half = r2.read(60);
-      assert(half == d5.substr(0, 60));
+      CHECK(half == d5.substr(0, 60));
       r2.seek(12);
       *clock = 1.0;
       p_console.print(rich::AnyRenderable(prog));
@@ -2198,9 +2243,9 @@ int main(int argc, char *argv[]) {
           rich::progress::wrap_file(buf, static_cast<double>(d5.size()),
                                     &p_console, "Reading...", false, get_time);
       auto line = ctx.reader().readline();
-      assert(line == "hello world\n");
+      CHECK(line == "hello world\n");
       auto rest = ctx.reader().read();
-      assert(rest == d5.substr(12));
+      CHECK(rest == d5.substr(12));
     }
     // (d) live-display session on a forced-terminal record console:
     // start/refresh emit nothing; stop renders the final frame plus a
@@ -2244,7 +2289,7 @@ int main(int argc, char *argv[]) {
       p3.start();
       p3.stop();
       e_out = d_oss.str();
-      assert(e_out.empty());
+      CHECK(e_out.empty());
     }
     // (f) wrap_file without a total throws.
     {
@@ -2257,7 +2302,7 @@ int main(int argc, char *argv[]) {
       } catch (const std::invalid_argument &) {
         threw = true;
       }
-      assert(threw);
+      CHECK(threw);
     }
     // (g) transient progress on a non-dumb console: stop() erases the
     // frame region and restores the cursor (restore_cursor control —
@@ -2390,29 +2435,29 @@ int main(int argc, char *argv[]) {
       }
       auto rt = prog.open(tmp2.string(), "r");
       auto nm = rt.name();
-      assert(nm == tmp2.string());
+      CHECK(nm == tmp2.string());
       bool no_mode = false;
       try {
         rt.mode();
       } catch (const std::ios_base::failure &) {
         no_mode = true;
       }
-      assert(no_mode);
-      assert(!rt.isatty() && rt.readable() && rt.seekable() && !rt.writable());
+      CHECK(no_mode);
+      CHECK((!rt.isatty() && rt.readable() && rt.seekable() && !rt.writable()));
       auto fno = rt.fileno();
-      assert(fno >= 0);
+      CHECK(fno >= 0);
       auto line_t = rt.readline();
       auto chunk_t = rt.read(5);
       auto rest_t = rt.read();
       rt.close();
-      assert(line_t == "a\n" && chunk_t == "b\nc\nd" && rest_t == "\ne\n");
+      CHECK((line_t == "a\n" && chunk_t == "b\nc\nd" && rest_t == "\ne\n"));
       auto rb = prog.open(tmp2.string(), "rb");
       auto nm2 = rb.name();
       auto md = rb.mode();
-      assert(nm2 == tmp2.string() && md == "rb");
-      assert(!rb.isatty() && rb.readable() && rb.seekable() && !rb.writable());
+      CHECK((nm2 == tmp2.string() && md == "rb"));
+      CHECK((!rb.isatty() && rb.readable() && rb.seekable() && !rb.writable()));
       auto fno2 = rb.fileno();
-      assert(fno2 >= 0);
+      CHECK(fno2 >= 0);
       auto pos0 = rb.tell();
       auto rd = rb.read(3);
       (void)rd;
@@ -2595,7 +2640,7 @@ int main(int argc, char *argv[]) {
     rich::Console con(oss, opts);
     // (a) set_window_title on a non-terminal console: false, no output.
     bool r_a = con.set_window_title("hello");
-    assert(!r_a);
+    CHECK(!r_a);
     // (b) update_screen / update_screen_lines outside alt screen throw
     //     runtime_error (Python NoAltScreen).
     bool threw = false;
@@ -2604,7 +2649,7 @@ int main(int argc, char *argv[]) {
     } catch (const std::runtime_error &) {
       threw = true;
     }
-    assert(threw);
+    CHECK(threw);
     threw = false;
     try {
       std::vector<std::vector<rich::Segment>> lines{{rich::Segment("x")}};
@@ -2612,7 +2657,7 @@ int main(int argc, char *argv[]) {
     } catch (const std::runtime_error &) {
       threw = true;
     }
-    assert(threw);
+    CHECK(threw);
     // (c) forced terminal: set_window_title returns true (the dumb
     //     guard swallows the ESC]0;title BEL bytes).
     std::ostringstream oss2;
@@ -2623,7 +2668,7 @@ int main(int argc, char *argv[]) {
                                .force_terminal = true};
     rich::Console fcon(oss2, fopts);
     bool r_c = fcon.set_window_title("Rich");
-    assert(r_c);
+    CHECK(r_c);
     // (d) screen() context: is_alt_screen toggles; update_screen writes
     //     a whole-screen ScreenUpdate at 0,0; update_screen_lines with an
     //     x/y offset.
@@ -2636,11 +2681,11 @@ int main(int argc, char *argv[]) {
                                .force_terminal = true};
     rich::Console scon(oss3, sopts);
     bool r_d0 = scon.is_alt_screen();
-    assert(!r_d0);
+    CHECK(!r_d0);
     {
       auto sc = scon.screen(true, std::string());
       bool r_d1 = scon.is_alt_screen();
-      assert(r_d1);
+      CHECK(r_d1);
       scon.update_screen(
           rich::AnyRenderable(rich::Text{std::string("hi"), {}}));
       // c3.options carries the height in size only (height field
@@ -2651,17 +2696,17 @@ int main(int argc, char *argv[]) {
       scon.update_screen_lines(lines, 2, 1);
     }
     bool r_d2 = scon.is_alt_screen();
-    assert(!r_d2);
+    CHECK(!r_d2);
     // (e) set_live / clear_live stack: first push is topmost, second is
     //     not; popping both.
     rich::live::Live live1(rich::AnyRenderable(rich::Text{std::string(""), {}}),
                            4.0, false, oss);
     bool r_e1 = con.set_live(live1);
-    assert(r_e1);
+    CHECK(r_e1);
     rich::live::Live live2(rich::AnyRenderable(rich::Text{std::string(""), {}}),
                            4.0, false, oss);
     bool r_e2 = con.set_live(live2);
-    assert(!r_e2);
+    CHECK(!r_e2);
     con.clear_live();
     con.clear_live();
     std::cout << oss.str() << oss2.str() << oss3.str();
@@ -2694,11 +2739,11 @@ int main(int argc, char *argv[]) {
     }
     // The stream receives nothing; each pager gets one show; nothing is
     // recorded while paged.
-    assert(oss.str().empty());
-    assert(p1.shown.size() == 1);
-    assert(p2.shown.size() == 1);
+    CHECK(oss.str().empty());
+    CHECK(p1.shown.size() == 1);
+    CHECK(p2.shown.size() == 1);
     std::string rec = con.export_text();
-    assert(rec.empty());
+    CHECK(rec.empty());
     std::cout << "A>" << p1.shown[0] << "B>" << p2.shown[0];
     return 0;
   } else if (test_name == "spinner_registry") {
@@ -3860,3 +3905,104 @@ int main(int argc, char *argv[]) {
   std::cout << console.export_text();
   return 0;
 }
+
+// Runs one case with the process-state guards in place and returns the bytes
+// it wrote to std::cout.
+std::string run_with_guards(const std::string &name) {
+  EnvGuard env_guard;
+  StdinGuard stdin_guard(stdin_script(name.c_str()));
+  StdoutCapture capture;
+  (void)run_case(name);
+  return capture.str();
+}
+}  // namespace rich_oracle
+
+TEST_CASE("panel_basic") { CHECK(rich_oracle::run_with_guards("panel_basic") == rich_oracle::golden("panel_basic")); }
+TEST_CASE("panel_multiline") { CHECK(rich_oracle::run_with_guards("panel_multiline") == rich_oracle::golden("panel_multiline")); }
+TEST_CASE("table_basic") { CHECK(rich_oracle::run_with_guards("table_basic") == rich_oracle::golden("table_basic")); }
+TEST_CASE("rule_basic") { CHECK(rich_oracle::run_with_guards("rule_basic") == rich_oracle::golden("rule_basic")); }
+TEST_CASE("columns_basic") { CHECK(rich_oracle::run_with_guards("columns_basic") == rich_oracle::golden("columns_basic")); }
+TEST_CASE("box_double") { CHECK(rich_oracle::run_with_guards("box_double") == rich_oracle::golden("box_double")); }
+TEST_CASE("box_heavy") { CHECK(rich_oracle::run_with_guards("box_heavy") == rich_oracle::golden("box_heavy")); }
+TEST_CASE("box_ascii") { CHECK(rich_oracle::run_with_guards("box_ascii") == rich_oracle::golden("box_ascii")); }
+TEST_CASE("text_wrap") { CHECK(rich_oracle::run_with_guards("text_wrap") == rich_oracle::golden("text_wrap")); }
+TEST_CASE("text_wrap_cjk") { CHECK(rich_oracle::run_with_guards("text_wrap_cjk") == rich_oracle::golden("text_wrap_cjk")); }
+TEST_CASE("text_wrap_emoji") { CHECK(rich_oracle::run_with_guards("text_wrap_emoji") == rich_oracle::golden("text_wrap_emoji")); }
+TEST_CASE("tree_basic") { CHECK(rich_oracle::run_with_guards("tree_basic") == rich_oracle::golden("tree_basic")); }
+TEST_CASE("align_center") { CHECK(rich_oracle::run_with_guards("align_center") == rich_oracle::golden("align_center")); }
+TEST_CASE("align_right") { CHECK(rich_oracle::run_with_guards("align_right") == rich_oracle::golden("align_right")); }
+TEST_CASE("align_left") { CHECK(rich_oracle::run_with_guards("align_left") == rich_oracle::golden("align_left")); }
+TEST_CASE("constrain_basic") { CHECK(rich_oracle::run_with_guards("constrain_basic") == rich_oracle::golden("constrain_basic")); }
+TEST_CASE("layout_row") { CHECK(rich_oracle::run_with_guards("layout_row") == rich_oracle::golden("layout_row")); }
+TEST_CASE("layout_column") { CHECK(rich_oracle::run_with_guards("layout_column") == rich_oracle::golden("layout_column")); }
+TEST_CASE("layout_tree") { CHECK(rich_oracle::run_with_guards("layout_tree") == rich_oracle::golden("layout_tree")); }
+TEST_CASE("status_static") { CHECK(rich_oracle::run_with_guards("status_static") == rich_oracle::golden("status_static")); }
+TEST_CASE("live_static") { CHECK(rich_oracle::run_with_guards("live_static") == rich_oracle::golden("live_static")); }
+TEST_CASE("progress_tracker") { CHECK(rich_oracle::run_with_guards("progress_tracker") == rich_oracle::golden("progress_tracker")); }
+TEST_CASE("progress_speed") { CHECK(rich_oracle::run_with_guards("progress_speed") == rich_oracle::golden("progress_speed")); }
+TEST_CASE("export_svg") { CHECK(rich_oracle::run_with_guards("export_svg") == rich_oracle::golden("export_svg")); }
+TEST_CASE("export_html") { CHECK(rich_oracle::run_with_guards("export_html") == rich_oracle::golden("export_html")); }
+TEST_CASE("emoji_basic") { CHECK(rich_oracle::run_with_guards("emoji_basic") == rich_oracle::golden("emoji_basic")); }
+TEST_CASE("pretty_list") { CHECK(rich_oracle::run_with_guards("pretty_list") == rich_oracle::golden("pretty_list")); }
+TEST_CASE("pretty_dict") { CHECK(rich_oracle::run_with_guards("pretty_dict") == rich_oracle::golden("pretty_dict")); }
+TEST_CASE("pretty_scalars") { CHECK(rich_oracle::run_with_guards("pretty_scalars") == rich_oracle::golden("pretty_scalars")); }
+TEST_CASE("pretty_options") { CHECK(rich_oracle::run_with_guards("pretty_options") == rich_oracle::golden("pretty_options")); }
+TEST_CASE("json_basic") { CHECK(rich_oracle::run_with_guards("json_basic") == rich_oracle::golden("json_basic")); }
+TEST_CASE("syntax_basic") { CHECK(rich_oracle::run_with_guards("syntax_basic") == rich_oracle::golden("syntax_basic")); }
+TEST_CASE("markdown_basic") { CHECK(rich_oracle::run_with_guards("markdown_basic") == rich_oracle::golden("markdown_basic")); }
+TEST_CASE("markdown_extras") { CHECK(rich_oracle::run_with_guards("markdown_extras") == rich_oracle::golden("markdown_extras")); }
+TEST_CASE("progress_bar_basic") { CHECK(rich_oracle::run_with_guards("progress_bar_basic") == rich_oracle::golden("progress_bar_basic")); }
+TEST_CASE("markup_basic") { CHECK(rich_oracle::run_with_guards("markup_basic") == rich_oracle::golden("markup_basic")); }
+TEST_CASE("padding_basic") { CHECK(rich_oracle::run_with_guards("padding_basic") == rich_oracle::golden("padding_basic")); }
+TEST_CASE("track_basic") { CHECK(rich_oracle::run_with_guards("track_basic") == rich_oracle::golden("track_basic")); }
+TEST_CASE("style_sgr") { CHECK(rich_oracle::run_with_guards("style_sgr") == rich_oracle::golden("style_sgr")); }
+TEST_CASE("style_sgr_256") { CHECK(rich_oracle::run_with_guards("style_sgr_256") == rich_oracle::golden("style_sgr_256")); }
+TEST_CASE("log_basic") { CHECK(rich_oracle::run_with_guards("log_basic") == rich_oracle::golden("log_basic")); }
+TEST_CASE("log_sgr") { CHECK(rich_oracle::run_with_guards("log_sgr") == rich_oracle::golden("log_sgr")); }
+TEST_CASE("logging_basic") { CHECK(rich_oracle::run_with_guards("logging_basic") == rich_oracle::golden("logging_basic")); }
+TEST_CASE("inspect_basic") { CHECK(rich_oracle::run_with_guards("inspect_basic") == rich_oracle::golden("inspect_basic")); }
+TEST_CASE("theme_push") { CHECK(rich_oracle::run_with_guards("theme_push") == rich_oracle::golden("theme_push")); }
+TEST_CASE("capture_basic") { CHECK(rich_oracle::run_with_guards("capture_basic") == rich_oracle::golden("capture_basic")); }
+TEST_CASE("screen_basic") { CHECK(rich_oracle::run_with_guards("screen_basic") == rich_oracle::golden("screen_basic")); }
+TEST_CASE("control_basic") { CHECK(rich_oracle::run_with_guards("control_basic") == rich_oracle::golden("control_basic")); }
+TEST_CASE("colorfile_basic") { CHECK(rich_oracle::run_with_guards("colorfile_basic") == rich_oracle::golden("colorfile_basic")); }
+TEST_CASE("fileproxy_basic") { CHECK(rich_oracle::run_with_guards("fileproxy_basic") == rich_oracle::golden("fileproxy_basic")); }
+TEST_CASE("from_ansi_basic") { CHECK(rich_oracle::run_with_guards("from_ansi_basic") == rich_oracle::golden("from_ansi_basic")); }
+TEST_CASE("highlighter_basic") { CHECK(rich_oracle::run_with_guards("highlighter_basic") == rich_oracle::golden("highlighter_basic")); }
+TEST_CASE("text_extras_basic") { CHECK(rich_oracle::run_with_guards("text_extras_basic") == rich_oracle::golden("text_extras_basic")); }
+TEST_CASE("text_advanced") { CHECK(rich_oracle::run_with_guards("text_advanced") == rich_oracle::golden("text_advanced")); }
+TEST_CASE("table_extras") { CHECK(rich_oracle::run_with_guards("table_extras") == rich_oracle::golden("table_extras")); }
+TEST_CASE("box_variants") { CHECK(rich_oracle::run_with_guards("box_variants") == rich_oracle::golden("box_variants")); }
+TEST_CASE("table_advanced") { CHECK(rich_oracle::run_with_guards("table_advanced") == rich_oracle::golden("table_advanced")); }
+TEST_CASE("panel_extras") { CHECK(rich_oracle::run_with_guards("panel_extras") == rich_oracle::golden("panel_extras")); }
+TEST_CASE("rule_extras") { CHECK(rich_oracle::run_with_guards("rule_extras") == rich_oracle::golden("rule_extras")); }
+TEST_CASE("tree_extras") { CHECK(rich_oracle::run_with_guards("tree_extras") == rich_oracle::golden("tree_extras")); }
+TEST_CASE("columns_extras") { CHECK(rich_oracle::run_with_guards("columns_extras") == rich_oracle::golden("columns_extras")); }
+TEST_CASE("progress_extras") { CHECK(rich_oracle::run_with_guards("progress_extras") == rich_oracle::golden("progress_extras")); }
+TEST_CASE("progress_open") { CHECK(rich_oracle::run_with_guards("progress_open") == rich_oracle::golden("progress_open")); }
+TEST_CASE("render_hooks") { CHECK(rich_oracle::run_with_guards("render_hooks") == rich_oracle::golden("render_hooks")); }
+TEST_CASE("env_size") { CHECK(rich_oracle::run_with_guards("env_size") == rich_oracle::golden("env_size")); }
+TEST_CASE("no_color_env") { CHECK(rich_oracle::run_with_guards("no_color_env") == rich_oracle::golden("no_color_env")); }
+TEST_CASE("console_live") { CHECK(rich_oracle::run_with_guards("console_live") == rich_oracle::golden("console_live")); }
+TEST_CASE("pager_basic") { CHECK(rich_oracle::run_with_guards("pager_basic") == rich_oracle::golden("pager_basic")); }
+TEST_CASE("spinner_registry") { CHECK(rich_oracle::run_with_guards("spinner_registry") == rich_oracle::golden("spinner_registry")); }
+TEST_CASE("live_extras") { CHECK(rich_oracle::run_with_guards("live_extras") == rich_oracle::golden("live_extras")); }
+TEST_CASE("pretty_sgr") { CHECK(rich_oracle::run_with_guards("pretty_sgr") == rich_oracle::golden("pretty_sgr")); }
+TEST_CASE("syntax_extras") { CHECK(rich_oracle::run_with_guards("syntax_extras") == rich_oracle::golden("syntax_extras")); }
+TEST_CASE("number_extras") { CHECK(rich_oracle::run_with_guards("number_extras") == rich_oracle::golden("number_extras")); }
+TEST_CASE("markup_escape") { CHECK(rich_oracle::run_with_guards("markup_escape") == rich_oracle::golden("markup_escape")); }
+TEST_CASE("prompt_basic") { CHECK(rich_oracle::run_with_guards("prompt_basic") == rich_oracle::golden("prompt_basic")); }
+TEST_CASE("group_basic") { CHECK(rich_oracle::run_with_guards("group_basic") == rich_oracle::golden("group_basic")); }
+TEST_CASE("console_extras") { CHECK(rich_oracle::run_with_guards("console_extras") == rich_oracle::golden("console_extras")); }
+TEST_CASE("align_extras") { CHECK(rich_oracle::run_with_guards("align_extras") == rich_oracle::golden("align_extras")); }
+TEST_CASE("emoji_renderable") { CHECK(rich_oracle::run_with_guards("emoji_renderable") == rich_oracle::golden("emoji_renderable")); }
+TEST_CASE("scope_log") { CHECK(rich_oracle::run_with_guards("scope_log") == rich_oracle::golden("scope_log")); }
+TEST_CASE("print_opts") { CHECK(rich_oracle::run_with_guards("print_opts") == rich_oracle::golden("print_opts")); }
+TEST_CASE("live_tty") { CHECK(rich_oracle::run_with_guards("live_tty") == rich_oracle::golden("live_tty")); }
+TEST_CASE("parity_extras") { CHECK(rich_oracle::run_with_guards("parity_extras") == rich_oracle::golden("parity_extras")); }
+TEST_CASE("parity_api2") { CHECK(rich_oracle::run_with_guards("parity_api2") == rich_oracle::golden("parity_api2")); }
+
+// Not a Python oracle case: interactive input smoke test (piped stdin, prompt
+// recorded, typed input not echoed by the console). Golden captured from the
+// C++ runner.
+TEST_CASE("input_smoke") { CHECK(rich_oracle::run_with_guards("input_smoke") == rich_oracle::golden("input_smoke")); }

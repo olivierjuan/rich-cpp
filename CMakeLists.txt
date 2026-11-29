@@ -8,7 +8,7 @@ include_directories(${RICH_SRC})
 # everything as before; packagers (e.g. conan) set these to OFF and build
 # the library only.
 option(RICH_BUILD_EXAMPLES "Build demo/example binaries" ON)
-option(RICH_BUILD_TESTS "Build the oracle validation test runner" ON)
+option(RICH_BUILD_TESTS "Build the Catch2 oracle test runner" ON)
 option(RICH_BUILD_IMGS "Build the image scene-capture binary" ON)
 
 # Core library
@@ -26,9 +26,12 @@ if(RICH_BUILD_EXAMPLES)
 endif()
 
 if(RICH_BUILD_TESTS)
-    # Oracle validation test runner
-    add_executable(test_runner tests/test_runner.cpp)
-    target_link_libraries(test_runner PRIVATE rich_core)
+    # Oracle validation runner: every case compares the rendered bytes with
+    # the golden output recorded from Python Rich (tests/oracle_expected.h).
+    # Catch2 is test-only and comes from conan (see conanfile.py).
+    find_package(Catch2 3 REQUIRED)
+    add_executable(test_runner tests/test_runner.cpp tests/oracle_expected.h)
+    target_link_libraries(test_runner PRIVATE rich_core Catch2::Catch2WithMain)
 endif()
 
 # ── Python example counterparts (rich/examples/*.py) ──────────────────────────

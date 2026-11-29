@@ -12,7 +12,7 @@ Rich is also a *framework* in that it implements a simple protocol which you may
 
 Rich for C++ requires a C++20 compiler and runtime. Continuous integration covers MSVC (Windows x64), GCC 11+ (Ubuntu Linux x64) and Clang 13+ (macOS). On Windows 10+ the library drives the modern VT processor; on POSIX terminals it uses standard ANSI escapes.
 
-There are **zero third-party dependencies** — the full Unicode width tables, box styles, emoji names, color palette and markdown/syntax lexers are generated into the headers.
+The library has **zero third-party dependencies** — the full Unicode width tables, box styles, emoji names, color palette and markdown/syntax lexers are generated into the headers. Catch2 is used by the test suite only and is never linked into `rich_core`.
 
 ## Installing
 
@@ -21,8 +21,10 @@ There are **zero third-party dependencies** — the full Unicode width tables, b
 Build and install with your favorite CMake generator, then consume it from any CMake project:
 
 ```sh
-cmake -S . -B build && cmake --build build && cmake --install build --prefix <prefix>
+cmake -S . -B build -DRICH_BUILD_TESTS=OFF && cmake --build build && cmake --install build --prefix <prefix>
 ```
+
+`-DRICH_BUILD_TESTS=OFF` skips the Catch2 test runner (the default is ON, and the tests need Catch2 — see [Testing](#testing)).
 
 ```cmake
 find_package(rich CONFIG REQUIRED)
@@ -280,6 +282,19 @@ try {
 ## Export
 
 Every renderable can be exported beyond the terminal: `console.export_text()` for plain text, `save_html` / `save_svg` for styled standalone documents, and the recording console (`ConsoleOptions::record`) can export full screen sessions.
+
+## Testing
+
+The suite is a Catch2 v3 binary: every case renders one scenario and compares the bytes with the golden output recorded from Python Rich (`tests/oracle_expected.h`). Catch2 comes from Conan and is test-only:
+
+```sh
+pip install conan
+conan profile detect --force
+conan install . -o "&:tests=True" -of build/conan --build=missing
+cmake -B build -DCMAKE_TOOLCHAIN_FILE="$(find build/conan -name conan_toolchain.cmake -print -quit)"
+cmake --build build --config Release
+./build/test_runner          # or build/Release/test_runner.exe on Windows
+```
 
 ## Documentation
 
