@@ -24,13 +24,18 @@ jobs:
       # Every cmake step puts the pip CMake first on PATH: the runner's
       # CMake predates the "Visual Studio 18 2026" generator that conan
       # requests on this image, and the build dir is configured with the
-      # pip CMake, so all steps must agree on it.
+      # pip CMake, so all steps must agree on it. conan additionally
+      # downloads its own older cmake binary (catch2's tool_requires) and
+      # would use it for the Catch2 build, so pin tools.cmake:cmake_program
+      # to the pip CMake explicitly.
       - name: Configure
         shell: bash
         run: |
           export PATH="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))'):$PATH"
+          CMAKE_BIN="$(command -v cmake)"
           conan profile detect --force
           conan install . -o "&:tests=True" -s compiler.cppstd=20 \
+                -c "tools.cmake:cmake_program=$CMAKE_BIN" \
                 -of build/conan --build=missing
           TC="$(find build/conan -name conan_toolchain.cmake -print -quit)"
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$TC"

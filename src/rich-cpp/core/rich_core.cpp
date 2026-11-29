@@ -25,6 +25,7 @@
 #else
 #include <unistd.h>
 #include <sys/ioctl.h>
+#include <termios.h> // tcgetattr/tcsetattr (password input echo off)
 #endif
 
 namespace rich {
@@ -179,6 +180,7 @@ size_t detect_terminal_height() {
 // The build number comes from ntdll RtlGetVersion (loaded dynamically —
 // always present on Vista+, returns the real build number, and sidesteps
 // the SDK's conditional GetVersionExW declaration).
+#ifdef _WIN32
 namespace {
 struct RtlVersionInfo {
   unsigned long dwOSVersionInfoLength;
@@ -190,6 +192,7 @@ struct RtlVersionInfo {
 };
 using RtlGetVersionFn = int(WINAPI *)(RtlVersionInfo *);
 } // namespace
+#endif
 
 WindowsConsoleFeatures get_windows_console_features() noexcept {
   WindowsConsoleFeatures f;
@@ -1239,7 +1242,9 @@ void Console::log(std::initializer_list<std::string_view> objects,
   // stream always ends with a newline; the table cell render (render_lines,
   // include_new_lines=False) then drops exactly one trailing empty line.
   std::vector<Segment> msg_segs;
-  if (objects.empty()) {
+  // std::initializer_list::empty() is not standard (MSVC-only member);
+  // size() is portable.
+  if (objects.size() == 0) {
     msg_segs.push_back({std::string("\n"), Style{}});
   } else {
     bool first = true;
