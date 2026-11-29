@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="docs/imgs/features.png" alt="Rich feature card" width="700">
-</p>
-
 # Rich for C++
 
 <p align="center">
@@ -17,6 +13,10 @@ Rich is a C++20 library for *rich* text and advanced formatting to the terminal.
 Rich is also a *framework* in that it implements a simple protocol which you may use to make custom objects renderable with advanced terminal formatting: implement `render_item` / `measure_item` for your type (found by ADL), and it becomes printable and composable through `AnyRenderable`.
 
 > **Credit** — This project is a C++ port of [Rich for Python](https://github.com/Textualize/rich) by [Textualize](https://textualize.io). The original idea, API design, and behavior are those of the Python library; this repository is an independent C++20 implementation of it.
+
+<p align="center">
+  <img src="docs/imgs/features.png" alt="Rich feature card" width="700">
+</p>
 
 ## Compatibility
 
