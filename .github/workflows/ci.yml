@@ -19,19 +19,27 @@ jobs:
 
       - name: Install Conan
         shell: bash
-        run: pip install "conan==2.34.0"
+        run: pip install "conan==2.34.0" "cmake==4.4.5"
 
+      # Every cmake step puts the pip CMake first on PATH: the runner's
+      # CMake predates the "Visual Studio 18 2026" generator that conan
+      # requests on this image, and the build dir is configured with the
+      # pip CMake, so all steps must agree on it.
       - name: Configure
         shell: bash
         run: |
+          export PATH="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))'):$PATH"
           conan profile detect --force
-          conan install . -o "&:tests=True" -of build/conan --build=missing
+          conan install . -o "&:tests=True" -s compiler.cppstd=20 \
+                -of build/conan --build=missing
           TC="$(find build/conan -name conan_toolchain.cmake -print -quit)"
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$TC"
 
       - name: Build
         shell: bash
-        run: cmake --build build --config Release
+        run: |
+          export PATH="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))'):$PATH"
+          cmake --build build --config Release
 
       - name: Run test_runner
         shell: bash
@@ -44,11 +52,14 @@ jobs:
 
       - name: Install
         shell: bash
-        run: cmake --install build --prefix build/install
+        run: |
+          export PATH="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))'):$PATH"
+          cmake --install build --prefix build/install
 
       - name: Downstream find_package smoke test
         shell: bash
         run: |
+          export PATH="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))'):$PATH"
           cmake -B build/smoke -S examples/find_package_smoke \
                 -DCMAKE_PREFIX_PATH="$(pwd)/build/install" \
                 -DCMAKE_BUILD_TYPE=Release

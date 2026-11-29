@@ -169,6 +169,9 @@ inline size_t line_cells(const std::vector<rich::Segment> &line) {
 
 // Grid options mirroring Table.grid(...): padding, collapse_padding,
 // pad_edge, expand. `no_wrap` is per table column (size 0 = all false).
+// `overflow` is the Python Table Column overflow applied to every cell
+// (Column default "ellipsis" — Table._render passes overflow=column
+// .overflow into console.render_lines).
 // `align` applies to every column (Python Columns wraps each cell in
 // _Align(renderable, align); Progress uses none → justify=None).
 struct GridOptions {
@@ -176,6 +179,7 @@ struct GridOptions {
   bool collapse_padding{true};
   bool pad_edge{false};
   bool expand{false};
+  std::string overflow{"ellipsis"}; // "crop" | "ellipsis" | "fold"
   std::vector<bool> no_wrap; // per table column (size 0 = all false)
   std::vector<size_t>
       fixed_width;          // per table column content width (0 = flexible)
@@ -333,9 +337,14 @@ inline std::vector<rich::Segment> render_grid_table(
       rich::Options copt{.show_border = false,
                          .width = cell.inner,
                          .height = 0,
-                         // Era Text default (rich/defaults.py): fold. Python
-                         // never overrides overflow in the table cell path.
-                         .overflow = rich::Overflow::Fold,
+                         // Python Table._render: overflow=column.overflow
+                         // (default "ellipsis") — an over-long word
+                         // truncates with "…" instead of folding.
+                         .overflow =
+                             g.overflow == "crop" ? rich::Overflow::Crop
+                             : g.overflow == "ellipsis"
+                                 ? rich::Overflow::Ellipsis
+                                 : rich::Overflow::Fold,
                          .no_wrap =
                              (ci < g.no_wrap.size()) ? g.no_wrap[ci] : false};
       cell.lines = split_lines(rows[ri][ci]->render(con, copt));

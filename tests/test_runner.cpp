@@ -1457,7 +1457,7 @@ int run_case(const std::string &test_name) {
     }
     {
       rich::table::Table t(
-          rich::table::TableOptions{.expand = true, .box = rich::box::SQUARE});
+          rich::table::TableOptions{.box = rich::box::SQUARE, .expand = true});
       t.add_column("A");
       t.add_column("B");
       t.add_column("C");
@@ -1653,12 +1653,12 @@ int run_case(const std::string &test_name) {
       show(std::move(t));
     }
     {
-      Table t(TableOptions{.pad_edge = false,
-                           .collapse_padding = true,
-                           .padding_top = 1,
+      Table t(TableOptions{.padding_top = 1,
                            .padding_right = 1,
                            .padding_bottom = 1,
-                           .padding_left = 1});
+                           .padding_left = 1,
+                           .collapse_padding = true,
+                           .pad_edge = false});
       t.add_column("A");
       t.add_column("B");
       t.add_row({"1", "2"});
@@ -1872,9 +1872,9 @@ int run_case(const std::string &test_name) {
         pt("Shorter content"),
         rich::panel::PanelOptions{.title = "FitTitle"})));
     pc.print(rich::AnyRenderable(rich::panel::Panel(
-        pt("X"), rich::panel::PanelOptions{.width = 30, .subtitle = "Sub"})));
+        pt("X"), rich::panel::PanelOptions{.subtitle = "Sub", .width = 30})));
     pc.print(rich::AnyRenderable(rich::panel::Panel(
-        pt("Line"), rich::panel::PanelOptions{.height = 6, .title = "H"})));
+        pt("Line"), rich::panel::PanelOptions{.title = "H", .height = 6})));
     pc.print(rich::AnyRenderable(rich::panel::Panel(
         pt("A"),
         rich::panel::PanelOptions{.style = "bold", .border_style = "red"})));
@@ -2365,8 +2365,8 @@ int run_case(const std::string &test_name) {
                                     .height = 25,
                                     .record = false,
                                     .legacy_windows = false,
-                                    .no_color = true,
-                                    .force_terminal = true};
+                                    .force_terminal = true,
+                                    .no_color = true};
         rich::Console i_console(i_oss, i_opts);
         auto clock5 = std::make_shared<double>(300.0);
         rich::progress::Progress p7({}, false, 30.0, false, true);
@@ -2385,8 +2385,8 @@ int run_case(const std::string &test_name) {
                                     .height = 25,
                                     .record = false,
                                     .legacy_windows = false,
-                                    .no_color = true,
-                                    .force_terminal = true};
+                                    .force_terminal = true,
+                                    .no_color = true};
         rich::Console j_console(j_oss, j_opts);
         auto clock6 = std::make_shared<double>(300.0);
         rich::progress::Progress p8({}, false, 30.0, false, false);
@@ -2664,8 +2664,8 @@ int run_case(const std::string &test_name) {
     rich::ConsoleOptions fopts{.width = 60,
                                .record = true,
                                .legacy_windows = false,
-                               .no_color = true,
-                               .force_terminal = true};
+                               .force_terminal = true,
+                               .no_color = true};
     rich::Console fcon(oss2, fopts);
     bool r_c = fcon.set_window_title("Rich");
     CHECK(r_c);
@@ -2677,8 +2677,8 @@ int run_case(const std::string &test_name) {
                                .height = 5,
                                .record = true,
                                .legacy_windows = false,
-                               .no_color = true,
-                               .force_terminal = true};
+                               .force_terminal = true,
+                               .no_color = true};
     rich::Console scon(oss3, sopts);
     bool r_d0 = scon.is_alt_screen();
     CHECK(!r_d0);
@@ -2893,10 +2893,10 @@ int run_case(const std::string &test_name) {
     // Raw SGR: Pretty's ReprHighlighter coloring (repr.brace/number/str/
     // bool/none/ellipsis + repr.indent guides) — mirrors oracle_gen.
     rich::ConsoleOptions p_opts{.width = 60,
+                                .legacy_windows = false,
                                 .force_terminal = true,
                                 .color_system = rich::ColorSystem::Truecolor,
-                                .no_color = false,
-                                .legacy_windows = false};
+                                .no_color = false};
     std::ostringstream p_oss;
     rich::Console pc(p_oss, p_opts);
     pc.print(rich::pretty::pretty(
@@ -2937,10 +2937,10 @@ int run_case(const std::string &test_name) {
     // Raw SGR: pygments engine + generated themes (truecolor), mirroring
     // oracle_gen.syntax_extras.
     rich::ConsoleOptions s_opts{.width = 60,
+                                .legacy_windows = false,
                                 .force_terminal = true,
                                 .color_system = rich::ColorSystem::Truecolor,
-                                .no_color = false,
-                                .legacy_windows = false};
+                                .no_color = false};
     std::ostringstream s_oss;
     rich::Console sc(s_oss, s_opts);
     const std::string py =
@@ -3247,10 +3247,10 @@ int run_case(const std::string &test_name) {
     const std::string saved = saved_oss.str();
     const bool cleared = c.export_text().empty();
     rich::ConsoleOptions o2{.width = 60,
+                            .legacy_windows = false,
                             .force_terminal = true,
                             .color_system = rich::ColorSystem::EightBit,
-                            .no_color = false,
-                            .legacy_windows = false};
+                            .no_color = false};
     std::ostringstream oss2;
     rich::Console c2(oss2, o2);
     c2.print(rich::AnyRenderable(
@@ -3260,7 +3260,7 @@ int run_case(const std::string &test_name) {
     c2.print(rich::AnyRenderable(rich::Styled{
         rich::AnyRenderable(rich::StyledText{"[bold]a[/]b"}), "red"}));
     rich::reconfigure(rich::ConsoleOptions{
-        .width = 40, .no_color = true, .legacy_windows = false});
+        .width = 40, .legacy_windows = false, .no_color = true});
     // Capture the global console's bytes (plain text: no_color +
     // non-TTY) so they land on std::cout with the same byte semantics
     // as the Python side (whose stdout is newline-reconfigured below
@@ -3284,10 +3284,10 @@ int run_case(const std::string &test_name) {
     std::ostringstream oss;
     rich::ConsoleOptions o{.width = 20,
                            .height = 25,
+                           .legacy_windows = false,
                            .force_terminal = true,
                            .color_system = rich::ColorSystem::EightBit,
-                           .no_color = false,
-                           .legacy_windows = false};
+                           .no_color = false};
     rich::Console c(oss, o);
     auto st = [](const std::string &s) {
       return rich::AnyRenderable(rich::StyledText{std::move(s)});
@@ -3329,10 +3329,10 @@ int run_case(const std::string &test_name) {
     std::ostringstream oss;
     rich::ConsoleOptions o{.width = 20,
                            .height = 25,
+                           .legacy_windows = false,
                            .force_terminal = true,
                            .color_system = rich::ColorSystem::EightBit,
-                           .no_color = false,
-                           .legacy_windows = false};
+                           .no_color = false};
     rich::Console c(oss, o);
     c.print(rich::AnyRenderable(rich::emoji::Emoji{std::string("smile")}));
     c.print(
@@ -3420,7 +3420,7 @@ int run_case(const std::string &test_name) {
     // captured bytes land on stdout before the "P" marker, like the
     // Python side.
     rich::reconfigure(rich::ConsoleOptions{
-        .width = 40, .no_color = true, .legacy_windows = false});
+        .width = 40, .legacy_windows = false, .no_color = true});
     std::string global;
     {
       rich::Capture cap(rich::get_console());

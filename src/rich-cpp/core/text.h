@@ -917,7 +917,7 @@ public:
   Text &truncate(size_t max_width,
                  std::optional<Overflow> overflow = std::nullopt,
                  bool pad = false) {
-    const Overflow ov = overflow.value_or(overflow_);
+    const Overflow ov = overflow.value_or(overflow_.value_or(Overflow::Fold));
     const size_t length = cell_len();
     if (length > max_width) {
       if (ov == Overflow::Ellipsis) {
@@ -1352,10 +1352,12 @@ public:
   std::vector<rich::Segment> render(const rich::Console &con,
                                     const rich::Options &opt) const {
     const size_t width = (opt.width > 0) ? opt.width : 80;
-    // Python wrap(): fold=wrap_overflow == "fold" — only "fold" chunks
-    // over-long words at divide time; crop/ellipsis keep the word whole
-    // for the later truncate step.
-    const bool fold = (overflow_ == Overflow::Fold);
+    // Python __rich_console__(): overflow = self.overflow or
+    // options.overflow or "fold"; only "fold" chunks over-long words at
+    // divide time, crop/ellipsis keep the word whole for the later
+    // truncate step.
+    const Overflow ov = overflow_.value_or(opt.overflow);
+    const bool fold = (ov == Overflow::Fold);
     const bool plain = spans_.empty() && !style_.truthy();
 
     // 1. Decode; split into lines at '\n' (allow_blank=True keeps the
@@ -1469,12 +1471,12 @@ public:
     switch (justify_) {
     case Justify::Left:
       for (auto &part : parts)
-        truncate_part(part, width, true);
+        truncate_part(part, width, true, ov);
       break;
     case Justify::Center:
       for (auto &part : parts) {
         rstrip_all(part);
-        truncate_part(part, width, false);
+        truncate_part(part, width, false, ov);
         const size_t l = span_detail::cell_len_vec(part);
         const size_t left = (width > l) ? (width - l) / 2 : 0;
         const size_t right = (width > l) ? (width - l) - left : 0;
@@ -1485,7 +1487,7 @@ public:
     case Justify::Right:
       for (auto &part : parts) {
         rstrip_all(part);
-        truncate_part(part, width, false);
+        truncate_part(part, width, false, ov);
         const size_t l = span_detail::cell_len_vec(part);
         pad_left_n(part, (width > l) ? width - l : 0);
       }
@@ -1501,7 +1503,7 @@ public:
 
     // 6. Python wrap(): final per-part truncate.
     for (auto &part : parts)
-      truncate_part(part, width, false);
+      truncate_part(part, width, false, ov);
 
     // 7. Emit.
     std::vector<rich::Segment> out;
@@ -1816,14 +1818,13 @@ private:
   // width (ellipsis leaves room for '…'), then pad right when pad is set
   // and the part is short (padding gets the base style only).
   void truncate_part(std::vector<span_detail::Cell> &part, size_t width,
-                     bool pad) const {
+                     bool pad, Overflow ov) const {
     const size_t l = span_detail::cell_len_vec(part);
     if (l > width) {
-      const size_t take = (overflow_ == Overflow::Ellipsis)
-                              ? (width > 0 ? width - 1 : 0)
-                              : width;
+      const size_t take =
+          (ov == Overflow::Ellipsis) ? (width > 0 ? width - 1 : 0) : width;
       part = span_detail::crop_cells_vec(part, take);
-      if (overflow_ == Overflow::Ellipsis)
+      if (ov == Overflow::Ellipsis)
         part.push_back({U'\u2026', -1, false, {}});
     } else if (pad && l < width) {
       pad_right_n(part, width - l);
@@ -1897,7 +1898,10 @@ private:
   rich::Style style_;
   std::vector<Span> spans_;
   Justify justify_{Justify::Default};
-  Overflow overflow_{Overflow::Fold};
+  // Python Text.overflow defaults to None: an unset overflow falls back to
+  // the options.overflow of the rendering pass (ConsoleOptions default
+  // "fold"); set_overflow pins it.
+  std::optional<Overflow> overflow_{std::nullopt};
 };
 
 inline std::vector<rich::Segment>
