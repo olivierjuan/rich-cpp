@@ -1,0 +1,2 @@
+# Documentation site toolchain (pinned for reproducible CI builds).
+mkdocs-material==9.8.2

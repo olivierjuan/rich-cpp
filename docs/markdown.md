@@ -15,6 +15,8 @@ console.print(rich::markdown::markdown(
     "Some `inline code` and [a link](https://example.com)"));
 ```
 
+![Markdown](imgs/markdown.png)
+
 The second argument, `hyperlinks` (default true), toggles terminal hyperlinks for markdown links where the terminal supports them.
 
 ## Supported constructs

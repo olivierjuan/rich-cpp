@@ -18,6 +18,8 @@ auto syntax = rich::highlight::Syntax(code, "python", "monokai",
 console.print(rich::AnyRenderable(syntax));
 ```
 
+![Syntax](imgs/syntax.png)
+
 ## Options
 
 `rich::highlight::SyntaxOptions` mirrors Python's `Syntax(...)` arguments:

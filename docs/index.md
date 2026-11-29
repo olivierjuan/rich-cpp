@@ -4,6 +4,8 @@ Welcome to Rich for C++! Rich is a C++20 library for writing *rich* text (with c
 
 Use Rich to make your command line applications visually appealing and present data in a more readable way. Rich can also be a useful debugging aid by pretty printing and syntax highlighting data structures.
 
+![Rich for C++](imgs/features.png)
+
 ## Contents
 
 Core topics:

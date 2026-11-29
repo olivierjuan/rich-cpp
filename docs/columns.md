@@ -16,6 +16,8 @@ console.print(rich::AnyRenderable(
     rich::decorator::Columns(std::move(panels))));
 ```
 
+![Columns](imgs/columns.png)
+
 ## Options
 
 `rich::decorator::Columns::Options` mirrors the Python keyword arguments:

@@ -19,6 +19,8 @@ record.created = /* time.time() equivalent */ 0.0;
 log_handler.emit(record);
 ```
 
+![Log](imgs/log.png)
+
 ## Handler options
 
 `rich::logging::RichHandlerOptions` mirrors Python's `RichHandler(...)` keyword arguments:

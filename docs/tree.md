@@ -21,6 +21,8 @@ rich::Console console;
 console.print(rich::AnyRenderable(tree));
 ```
 
+![Tree](imgs/tree.png)
+
 Labels are strings parsed as [console markup](markup.md), or full renderables:
 
 ```cpp

@@ -17,6 +17,8 @@ for (int i = 0; i < 10; ++i) {
 live.stop();
 ```
 
+![Status](imgs/status.gif)
+
 ## How it works
 
 - `start()` switches the console into live mode (the console coordinates with any active status spinner); `stop()` leaves the final frame printed below prior output.

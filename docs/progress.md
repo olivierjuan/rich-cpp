@@ -21,6 +21,8 @@ for (int i = 0; i < 10; ++i)
 live.stop();
 ```
 
+![Progress](imgs/progress.png)
+
 `ProgressTracker` tracks tasks without drawing; wrapping it in a [Live](live.md) makes it animate in place. `Progress` combines both (it is the Python-style facade with `add_task` / `start_task` / `stop_task` / `update` / `advance`).
 
 ## Task fields

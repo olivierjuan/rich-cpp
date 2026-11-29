@@ -30,6 +30,8 @@ These markup tags may be used in combination with each other and don't need to b
 console.print("[bold]Bold[italic] bold and italic [/bold]italic[/italic]");
 ```
 
+![Console markup](imgs/will.png)
+
 ## Errors
 
 Rich throws `rich::MarkupError` if the markup contains one of the following errors:

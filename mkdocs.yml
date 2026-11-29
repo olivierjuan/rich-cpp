@@ -1,0 +1,116 @@
+site_name: Rich for C++
+site_description: >-
+  A C++20 library for rich text and advanced formatting in the terminal:
+  tables, panels, trees, progress bars, syntax highlighting, markdown,
+  pretty printing and tracebacks.
+site_url: https://olivierjuan.github.io/rich-cpp/
+repo_url: https://github.com/olivierjuan/rich-cpp
+repo_name: olivierjuan/rich-cpp
+edit_uri: edit/main/docs/
+
+docs_dir: docs
+site_dir: site
+
+theme:
+  name: material
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.tracking
+    - content.code.copy
+    - search.highlight
+    - search.suggest
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: black
+      accent: amber
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: amber
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.details
+
+nav:
+  - Home: index.md
+  - Getting Started: GETTING_STARTED.md
+  - Guides:
+      - Introduction: introduction.md
+      - Console API: console.md
+      - Styles: style.md
+      - Console Markup: markup.md
+      - Text: text.md
+      - Syntax Highlighting: highlighting.md
+      - Pretty Printing: pretty.md
+      - Logging Handler: logging.md
+      - Tracebacks: traceback.md
+      - Prompts: prompt.md
+  - Renderables:
+      - Columns: columns.md
+      - Groups: group.md
+      - Markdown: markdown.md
+      - Padding: padding.md
+      - Panels: panel.md
+      - Progress: progress.md
+      - Syntax: syntax.md
+      - Tables: tables.md
+      - Tree: tree.md
+      - Live Display: live.md
+      - Layout: layout.md
+  - Extending Rich:
+      - Console Protocol: protocol.md
+  - API Reference:
+      - Overview: reference.md
+      - rich::align: reference/align.md
+      - box::Box: reference/box.md
+      - rich::Color: reference/color.md
+      - rich::decorator::Columns: reference/columns.md
+      - rich::Console: reference/console.md
+      - rich::decorator::Constrain: reference/constrain.md
+      - rich::emoji: reference/emoji.md
+      - rich::Group: reference/group.md
+      - rich::Highlighter: reference/highlighter.md
+      - rich::inspect: reference/inspect.md
+      - rich::json_view: reference/json.md
+      - rich::live::Live: reference/live.md
+      - rich::logging::RichHandler: reference/logging.md
+      - rich::markdown: reference/markdown.md
+      - rich::decorator::Padding: reference/padding.md
+      - rich::panel: reference/panel.md
+      - rich::pretty: reference/pretty.md
+      - rich::progress: reference/progress.md
+      - rich::ProgressBar: reference/progress_bar.md
+      - rich::prompt: reference/prompt.md
+      - rich::Segment: reference/segment.md
+      - rich::status: reference/status.md
+      - rich::Style: reference/style.md
+      - rich::highlight::Syntax: reference/syntax.md
+      - rich::table::Table: reference/table.md
+      - rich::text::Text: reference/text.md
+      - rich::Theme: reference/theme.md
+      - rich::traceback: reference/traceback.md
+      - rich::tree::Tree: reference/tree.md
+  - Appendix:
+      - Overview: appendix.md
+      - Box styles: appendix/box.md
+      - Colors: appendix/colors.md

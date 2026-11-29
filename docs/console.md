@@ -46,6 +46,8 @@ console.print(std::format("1 + 1 = {}", 2));
 console.print(rich::AnyRenderable(table));
 ```
 
+![Rich Print](imgs/print.png)
+
 `rule` prints a horizontal line with an optional title:
 
 ```cpp

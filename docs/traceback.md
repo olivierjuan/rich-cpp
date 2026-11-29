@@ -38,6 +38,8 @@ try {
 }
 ```
 
+![Traceback](imgs/traceback.png)
+
 ## Quick print
 
 For a bare trace of the current call stack without building a panel:

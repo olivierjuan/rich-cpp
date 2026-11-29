@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="imgs/features.png" alt="Rich feature card" width="700">
+  <img src="docs/imgs/features.png" alt="Rich feature card" width="700">
 </p>
 
 # Rich for C++
@@ -55,7 +55,7 @@ int main() {
 
 Here's an example of a more elaborate print:
 
-![print](imgs/print.png)
+![print](docs/imgs/print.png)
 
 ## Using the Console
 
@@ -68,9 +68,9 @@ console.print("Where there is a [bold cyan]Will[/bold cyan] there [u]is a way[/u
 console.rule("Chapter One");
 ```
 
-![hello](imgs/hello.png)
+![hello](docs/imgs/hello.png)
 
-![markup](imgs/will.png)
+![markup](docs/imgs/will.png)
 
 ### Style definitions
 
@@ -103,7 +103,7 @@ ins.fields.push_back(count);
 console.print(rich::AnyRenderable(ins));
 ```
 
-![inspect](imgs/inspect.png)
+![inspect](docs/imgs/inspect.png)
 
 ## Logging
 
@@ -128,7 +128,7 @@ console.log(rich::AnyRenderable(
     request_highlighter("HTTP GET /foo/bar/baz/egg.html 200 [0.57, 127.0.0.1:59076]")));
 ```
 
-![log](imgs/log.png)
+![log](docs/imgs/log.png)
 
 ## Tables
 
@@ -151,9 +151,9 @@ console.print(rich::AnyRenderable(rich::align::Align(
 
 This will produce output something like the following:
 
-![table](imgs/table.png)
+![table](docs/imgs/table.png)
 
-![table2](imgs/table2.png)
+![table2](docs/imgs/table2.png)
 
 ## Progress
 
@@ -177,7 +177,7 @@ for (auto &x : rich::progress::track(tracker, "Summing")(items))
     sum += x;
 ```
 
-![progress](imgs/progress.png)
+![progress](docs/imgs/progress.png)
 
 ## Status
 
@@ -190,11 +190,11 @@ status.start(console);
 status.stop();
 ```
 
-![status](imgs/status.gif)
+![status](docs/imgs/status.gif)
 
 ## Spinners
 
-![spinners](imgs/spinners.gif)
+![spinners](docs/imgs/spinners.gif)
 
 ## Tree
 
@@ -209,7 +209,7 @@ src.add("text.h");
 console.print(rich::AnyRenderable(tree));
 ```
 
-![tree](imgs/tree.png)
+![tree](docs/imgs/tree.png)
 
 ## Columns
 
@@ -220,7 +220,7 @@ std::vector<rich::AnyRenderable> panels;  // one panel per item
 console.print(rich::AnyRenderable(rich::decorator::Columns(std::move(panels))));
 ```
 
-![columns](imgs/columns.png)
+![columns](docs/imgs/columns.png)
 
 ## Markdown
 
@@ -231,7 +231,7 @@ console.print(rich::markdown::markdown("# Rich for C++\n"
                                        "Markdown _all_ the things"));
 ```
 
-![markdown](imgs/markdown.png)
+![markdown](docs/imgs/markdown.png)
 
 ## Syntax Highlighting
 
@@ -248,7 +248,7 @@ console.print(rich::AnyRenderable(syntax));
 
 This will produce the following output:
 
-![syntax](imgs/syntax.png)
+![syntax](docs/imgs/syntax.png)
 
 ## Tracebacks
 
@@ -275,7 +275,7 @@ try {
 }
 ```
 
-![traceback](imgs/traceback.png)
+![traceback](docs/imgs/traceback.png)
 
 ## Export
 
@@ -283,7 +283,10 @@ Every renderable can be exported beyond the terminal: `console.export_text()` fo
 
 ## Documentation
 
-Full documentation lives in [docs/index.md](docs/index.md), mirroring the Python Rich documentation page by page:
+Full documentation lives in [docs/index.md](docs/index.md) and is published at
+[olivierjuan.github.io/rich-cpp](https://olivierjuan.github.io/rich-cpp/), mirroring the Python Rich documentation page by page:
+
+The site is built with [MkDocs](mkdocs.yml) (`pip install -r requirements-docs.txt && mkdocs serve`); CI publishes it to GitHub Pages on every push to `main`.
 
 - Guides: [introduction](docs/introduction.md), [Console API](docs/console.md), [styles](docs/style.md), [console markup](docs/markup.md), [text](docs/text.md), [highlighting](docs/highlighting.md), [pretty printing](docs/pretty.md), [logging handler](docs/logging.md), [tracebacks](docs/traceback.md), [prompts](docs/prompt.md).
 - Renderables: [columns](docs/columns.md), [groups](docs/group.md), [markdown](docs/markdown.md), [padding](docs/padding.md), [panels](docs/panel.md), [progress](docs/progress.md), [syntax](docs/syntax.md), [tables](docs/tables.md), [tree](docs/tree.md), [live](docs/live.md), [layout](docs/layout.md).

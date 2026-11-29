@@ -25,6 +25,10 @@ rich::Console console;
 console.print(rich::AnyRenderable(table));
 ```
 
+![Table](imgs/table.png)
+
+![Table, 70 columns](imgs/table2.png)
+
 `add_column` / `add_row` return the table, so calls chain fluently.
 
 ## Column options
