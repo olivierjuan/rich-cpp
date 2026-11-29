@@ -4,6 +4,8 @@ Welcome to Rich for C++! Rich is a C++20 library for writing *rich* text (with c
 
 Use Rich to make your command line applications visually appealing and present data in a more readable way. Rich can also be a useful debugging aid by pretty printing and syntax highlighting data structures.
 
+> **Credit** — This project is a C++ port of [Rich for Python](https://github.com/Textualize/rich) by [Textualize](https://textualize.io). The original idea, API design, and behavior are those of the Python library; this repository is an independent C++20 implementation of it.
+
 ![Rich for C++](imgs/features.png)
 
 ## Contents
