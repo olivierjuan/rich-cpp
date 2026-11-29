@@ -4,6 +4,14 @@
 
 # Rich for C++
 
+<p align="center">
+  <a href="https://github.com/olivierjuan/rich-cpp/actions/workflows/ci.yml"><img src="https://github.com/olivierjuan/rich-cpp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/olivierjuan/rich-cpp/actions/workflows/docs.yml"><img src="https://github.com/olivierjuan/rich-cpp/actions/workflows/docs.yml/badge.svg" alt="Docs"></a>
+  <a href="https://img.shields.io/badge/C%2B%2B-20-blue"><img src="https://img.shields.io/badge/C%2B%2B-20-blue" alt="C++20"></a>
+  <a href="https://img.shields.io/badge/platforms-windows%20%7C%20linux%20%7C%20macos-green"><img src="https://img.shields.io/badge/platforms-windows%20%7C%20linux%20%7C%20macos-green" alt="platforms"></a>
+  <a href="https://olivierjuan.github.io/rich-cpp/"><img src="https://img.shields.io/badge/docs-site-blue" alt="docs"></a>
+</p>
+
 Rich is a C++20 library for *rich* text and advanced formatting to the terminal. It provides an easy to use API for colored text (up to 16.7 million colors) with bold / italic / underline etc. and a number of more sophisticated formatting options, such as pretty-printing, tables, panels, trees, progress bars, status spinners, syntax highlighting, emoji, markdown rendering, and pretty tracebacks.
 
 Rich is also a *framework* in that it implements a simple protocol which you may use to make custom objects renderable with advanced terminal formatting: implement `render_item` / `measure_item` for your type (found by ADL), and it becomes printable and composable through `AnyRenderable`.
